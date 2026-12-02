@@ -191,14 +191,29 @@ function directSensorBlock(compilation, outputId) {
   const connections = ast.body.filter(node => node.kind === 'connection' && node.name === permitName);
   if (connections.length !== 1) return null;
   const [connection] = connections, root = connection.value;
-  if (root.kind !== 'binary' || root.op !== '|>' || root.left.kind !== 'reference'
-    || root.right.kind !== 'call' || root.right.name !== 'recover'
-    || root.right.named.length !== 0 || root.right.args.length !== 1
-    || root.right.args[0].kind !== 'literal' || root.right.args[0].raw !== 'false') return null;
+  let sensorReference, siteNodeId, siteKind;
+  if (root.kind === 'binary' && root.op === '|>' && root.left.kind === 'reference'
+    && root.right.kind === 'call' && root.right.name === 'recover'
+    && root.right.named.length === 0 && root.right.args.length === 1
+    && root.right.args[0].kind === 'literal' && root.right.args[0].raw === 'false') {
+    sensorReference = root.left;
+    siteNodeId = root.right.id;
+    siteKind = 'recover';
+  } else if (root.kind === 'case' && root.value.kind === 'reference' && root.branches.length === 2) {
+    const ok = root.branches.find(branch => branch.name === 'ok');
+    const fault = root.branches.find(branch => branch.name === 'fault');
+    if (!ok?.binding || ok.binding === '_' || ok.body.kind !== 'reference' || ok.body.name !== ok.binding
+      || fault?.body.kind !== 'literal' || fault.body.raw !== 'false') return null;
+    sensorReference = root.value;
+    siteNodeId = root.id;
+    siteKind = 'case';
+  } else {
+    return null;
+  }
 
-  const sensor = compilation.manifest.sensors?.find(item => item.name === root.left.name && item.type === 'Bool');
-  const declaration = ast.body.find(node => node.kind === 'sensor' && node.name === root.left.name);
-  const site = metadata.resultSites.find(item => item.nodeId === root.right.id && item.kind === 'recover'
+  const sensor = compilation.manifest.sensors?.find(item => item.name === sensorReference.name && item.type === 'Bool');
+  const declaration = ast.body.find(node => node.kind === 'sensor' && node.name === sensorReference.name);
+  const site = metadata.resultSites.find(item => item.nodeId === siteNodeId && item.kind === siteKind
     && item.errorType === 'SensorFault' && item.origins.length === 1);
   const origin = site?.origins[0];
   if (!sensor || !declaration || origin?.kind !== 'sensor' || origin.name !== sensor.name

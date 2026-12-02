@@ -298,6 +298,19 @@ test('direct sensor recovery reports the executed round-zero pump block, not a c
   assert.throws(() => emit({ result: old.result, snapshot: good.snapshot }), /scan frame identity mismatch/);
   assert.throws(() => producer.emit({ runId: 'run.old', ...good }), /epoch mismatch/);
 
+  const directCase = await prepare('case permit_ok { ok(value) => value; fault(_) => false; }', 'revision.sensor-block.case');
+  const emitCase = observation => prepareDirectSensorBlockExplanation({ compilation: directCase.compilation, runId, outputId: 'output.pump' })
+    .emit({ runId, ...observation });
+  const caseGood = directCase.scan(1, false);
+  const caseAllowed = directCase.scan(2, true);
+  const caseFault = directCase.scan(3, true, 'Disconnected');
+  assert.deepEqual(emitCase(caseGood).sensor, { name: 'permit_ok', branch: 'sensor-ok', value: false });
+  assert.equal(emitCase(caseAllowed).reason, 'no-round-zero-block');
+  assert.deepEqual(emitCase(caseFault).sensor, { name: 'permit_ok', branch: 'fallback', fault: 'Disconnected' });
+  const unrelatedBranch = await prepare('case permit_ok { ok(value) => false; fault(_) => false; }', 'revision.sensor-block.case-constant');
+  assert.equal(prepareDirectSensorBlockExplanation({ compilation: unrelatedBranch.compilation, runId, outputId: 'output.pump' })
+    .emit({ runId, ...unrelatedBranch.scan(1, false) }).reason, 'unsupported-direct-sensor-block');
+
   const skipped = await prepare('false && (permit_ok |> recover(false))', 'revision.sensor-block.skipped');
   const neverEvaluated = skipped.scan(1, false);
   assert.deepEqual(neverEvaluated.result.outcome.trace.resultTrace, []);
