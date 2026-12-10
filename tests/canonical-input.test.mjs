@@ -254,6 +254,37 @@ for (const framed of [false, true]) {
     } finally { runtime.dispose(); }
   });
 
+  test(`${mode}: unusable numeric payloads do not mask producer faults`, async () => {
+    const runtime = await instantiate(compile(`control FaultQuality {
+      input count: Int; input level: Number;
+      output total: Int; output reading: Number;
+      total <- case count {
+        ok(value) => value;
+        fault(reason) => case reason {
+          NotReady => -1; Disconnected => -2; Stale => -3; Invalid => -4;
+        };
+      };
+      reading <- level |> recover(42);
+    }`));
+    try {
+      for (const [index, [quality, expected, total]] of [
+        ['NotReady', 'NotReady', -1], [2, 'Disconnected', -2], ['Stale', 'Stale', -3],
+        [4, 'Invalid', -4], ['Good', 'Invalid', -4], [1, 'Invalid', -4],
+      ].entries()) {
+        const at = index + 1;
+        const result = runtime.step({ nowMs: at, samples: {
+          count: sample(at, at, quality, 0.5), level: sample(at, at, quality, NaN),
+        } });
+        assert.equal(result.sensors.count.quality, expected, `Int sample with quality ${quality}`);
+        assert.equal(result.sensors.level.quality, expected, `Number sample with quality ${quality}`);
+        assert.deepEqual(result.vm.safe, { total, reading: 42 });
+      }
+      assert.throws(() => runtime.step({ nowMs: 7, samples: {
+        count: sample(7, 7, 'Disconnected', '0'),
+      } }), /must be numeric/, 'quality does not excuse malformed record types');
+    } finally { runtime.dispose(); }
+  });
+
   test(`${mode}: real observation identity governs filtering, freshness and recovery`, async () => {
     const runtime = await instantiate(compile(`control Fresh {
       input reading: Number { filter = median(3); stale_after = 3s; recover_after = 2 samples; }

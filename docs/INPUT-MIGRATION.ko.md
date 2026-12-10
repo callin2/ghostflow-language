@@ -86,8 +86,9 @@ API가 소유합니다.
 | Duration | 음수가 아닌 안전한 정수, 밀리초 단위 |
 | Date, TimeOfDay, DateTime | 각자의 기존 정확한 정수 도메인 |
 
-- 소수이거나 범위를 벗어난 숫자 관측값은 conditioning 전에 Invalid가 됩니다. 형식이
-  잘못된 호스트 record 타입은 여전히 거부됩니다.
+- Good 관측값의 숫자 payload가 타입 범위를 벗어나면(예: 소수인 Int) conditioning 전에
+  Invalid가 됩니다. producer가 명시한 고장의 품질은 유지됩니다. 호스트 record의 필드
+  타입이 잘못되면 여전히 거부됩니다.
 - Number로의 변환, 반올림, 시계 신뢰는 추론하지 않습니다.
 - 정확한 타입은 변경되지 않은 기본 identity 필터를 사용합니다. 명시적 숫자 필터와
   히스테리시스는 여전히 Number, Percent, 물리량으로 한정됩니다.

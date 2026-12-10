@@ -90,8 +90,9 @@ samples.
 | Duration | Nonnegative safe integer, in milliseconds |
 | Date, TimeOfDay, DateTime | Their existing exact integer domains |
 
-- Fractional or out-of-range numeric observations become Invalid before
-  conditioning. Malformed host record types are still rejected.
+- A Good observation with a numeric payload outside its type domain (such as a
+  fractional Int) becomes Invalid before conditioning. An explicit producer
+  fault keeps its quality. Malformed host record field types are still rejected.
 - No conversion to Number, rounding or clock trust is inferred.
 - Exact types use the unchanged default identity filter. Explicit numeric
   filters and hysteresis remain limited to Number, Percent and physical

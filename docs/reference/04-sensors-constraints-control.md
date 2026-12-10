@@ -183,7 +183,10 @@ input moisture: Percent {
 
 **Freshness와 hold.**
 
-- 명시적인 `Disconnected`나 `Invalid`는 즉시 전달한다.
+- 숫자 payload가 타입 범위를 벗어나도 producer가 명시한 `Good` 이외의 품질은
+  그대로 전달한다. payload 검증으로 `Invalid`가 되는 것은 `Good` 후보뿐이다.
+  패킷 필드 타입이 잘못되면 여전히 거부한다. 따라서 producer 고장과 유효하지
+  않은 측정값을 구분할 수 있다.
 - 새 샘플이 오지 않으면 마지막 유효값을 `stale_after` 전까지 사용할 수 있다.
   한계에 도달하면 input은 `Stale`이 된다.
 - 마지막 값을 무제한으로 유지하는 것은 기본이 **아니다**. 제한된 hold가 필요하면

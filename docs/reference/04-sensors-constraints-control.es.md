@@ -187,7 +187,10 @@ El diagrama siguiente muestra el mismo orden, incluido dónde surge cada fallo.
 
 **Vigencia y retención.**
 
-- Un `Disconnected` o `Invalid` explícito se propaga de inmediato.
+- Se conserva la calidad explícita distinta de `Good` aunque el valor numérico
+  esté fuera del dominio de su tipo. Solo los candidatos `Good` pueden pasar a
+  `Invalid` al validar el valor. Los paquetes con tipos de campo incorrectos
+  siguen rechazándose. Así se distingue un fallo del productor de una medición no válida.
 - Cuando no llega ninguna muestra nueva, el último valor válido puede usarse hasta `stale_after`.
   Al alcanzar el límite, la entrada pasa a `Stale`.
 - Retener el último valor sin límite **no** es el comportamiento predeterminado. Una retención

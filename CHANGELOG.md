@@ -8,6 +8,10 @@ Daily and DailySlots runtimes can now export and restore exact-Program terminal 
 
 ## Unreleased
 
+### 2026-12-10 - Preserve producer faults on numeric input packets ([#531](https://github.com/callin2/ghostflow-language/issues/531))
+
+The reference WASM host no longer replaces an explicit input fault with `Invalid` merely because the numeric payload is unusable. For example, an `Int` packet carrying `Disconnected` and `0.5` now reaches `case` as `Disconnected`, while the same payload with `Good` is still `Invalid` (Reference §4.2). Malformed packet field types remain errors. Plain and framed WASM regressions cover both fault reasons and authored responses; source, GFB and ABI formats are unchanged.
+
 ### 2026-11-18 - Show fixed stages in finite timed sequences ([#622](https://github.com/callin2/ghostflow-language/issues/622))
 
 Monitoring can describe the later stages of a finite sequence whose timers use literal durations or operator settings. A stop input may use an explicit Result `case` that returns the successful value and handles a fault the same way as `recover`. The projection ends at the waiting state and the executable control does not change.

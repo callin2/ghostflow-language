@@ -393,31 +393,31 @@
       "files": {
         "en": {
           "path": "docs/INPUT-MIGRATION.md",
-          "sha256": "8683768faa05f71686b821e76ce7a0df470dccdcd7d6aaee324e7b0c5ea3ed37"
+          "sha256": "836e97c7e0541dcc37958932509f851ec18b295e9e07d690ec3f96da7819543d"
         },
         "ko": {
           "path": "docs/INPUT-MIGRATION.ko.md",
-          "sha256": "c6d8c1a0514685aa838e1928f1b4fdaad1478db30e3c0dbe3423f894427dc3e4",
+          "sha256": "6e93055d8f577cb109088c808e5af50c94d880b45357214af6e6d5e7ad521056",
           "from": "en",
-          "sourceSha256": "8683768faa05f71686b821e76ce7a0df470dccdcd7d6aaee324e7b0c5ea3ed37"
+          "sourceSha256": "836e97c7e0541dcc37958932509f851ec18b295e9e07d690ec3f96da7819543d"
         },
         "zh": {
           "path": "docs/INPUT-MIGRATION.zh.md",
-          "sha256": "82d9aee3fe2007b3cfd9edb614d01e4cfc4a41b0208b788372e2ad5673566980",
+          "sha256": "38d0d906ff525c85ba60cf11983415a7696186ef0ab0f253d83500c758313b0d",
           "from": "en",
-          "sourceSha256": "8683768faa05f71686b821e76ce7a0df470dccdcd7d6aaee324e7b0c5ea3ed37"
+          "sourceSha256": "836e97c7e0541dcc37958932509f851ec18b295e9e07d690ec3f96da7819543d"
         },
         "es": {
           "path": "docs/INPUT-MIGRATION.es.md",
-          "sha256": "34b151a5ff98d4569081ec8782e1856b2494698f93e4fb0a582fcfd73dc3a02e",
+          "sha256": "6aa9bc44861dff3740d25af32e0e393bc8a027e731083c84e6dda34c4b1f577e",
           "from": "en",
-          "sourceSha256": "8683768faa05f71686b821e76ce7a0df470dccdcd7d6aaee324e7b0c5ea3ed37"
+          "sourceSha256": "836e97c7e0541dcc37958932509f851ec18b295e9e07d690ec3f96da7819543d"
         },
         "ja": {
           "path": "docs/INPUT-MIGRATION.ja.md",
-          "sha256": "336267ef374c3788ab0c2ad26a6be1869b1a1124dc45ed61fb01d69443b9ee87",
+          "sha256": "d1e67b08c41cf5457eba513e85a26f871c5fad84f71f9ad8d1051b7cee98d019",
           "from": "en",
-          "sourceSha256": "8683768faa05f71686b821e76ce7a0df470dccdcd7d6aaee324e7b0c5ea3ed37"
+          "sourceSha256": "836e97c7e0541dcc37958932509f851ec18b295e9e07d690ec3f96da7819543d"
         }
       }
     },
@@ -2458,31 +2458,31 @@
       "files": {
         "en": {
           "path": "docs/reference/04-sensors-constraints-control.en.md",
-          "sha256": "d9a20f18f83752b0c447612d4c677a65336cb2a8b2190a979103a6ee8090a25a"
+          "sha256": "441b9f411aff0e9fc2d354f73af4896bd18984565c8529ee59892ae2456d9049"
         },
         "ko": {
           "path": "docs/reference/04-sensors-constraints-control.md",
-          "sha256": "09244f4de20d0337b7211ce478718cb9b675c51c3fbd4584789c4cb95814bb1b",
+          "sha256": "08d67d2cf3dd91f64f0401425fe02c3b95c5c5af7d936ae9abacead7745c565c",
           "from": "en",
-          "sourceSha256": "d9a20f18f83752b0c447612d4c677a65336cb2a8b2190a979103a6ee8090a25a"
+          "sourceSha256": "441b9f411aff0e9fc2d354f73af4896bd18984565c8529ee59892ae2456d9049"
         },
         "zh": {
           "path": "docs/reference/04-sensors-constraints-control.zh.md",
-          "sha256": "dce13760713bb82d6c227c5cf0ecae47c8314724231faa60c1432fe9e2d23798",
+          "sha256": "4cee64f4852a2e1ebeb0c5addd891b1aa2a170c77c01233e2dbb669ed3418a57",
           "from": "en",
-          "sourceSha256": "d9a20f18f83752b0c447612d4c677a65336cb2a8b2190a979103a6ee8090a25a"
+          "sourceSha256": "441b9f411aff0e9fc2d354f73af4896bd18984565c8529ee59892ae2456d9049"
         },
         "es": {
           "path": "docs/reference/04-sensors-constraints-control.es.md",
-          "sha256": "39e6c790c3e14de4a869f11d2e86c2bce8447fa60648d3fd95e0698e9a6e8aaf",
+          "sha256": "a8fc352b4eb87b1f2642248f197ee0c8652d8f1df711d1b2afcb6d862f63af20",
           "from": "en",
-          "sourceSha256": "d9a20f18f83752b0c447612d4c677a65336cb2a8b2190a979103a6ee8090a25a"
+          "sourceSha256": "441b9f411aff0e9fc2d354f73af4896bd18984565c8529ee59892ae2456d9049"
         },
         "ja": {
           "path": "docs/reference/04-sensors-constraints-control.ja.md",
-          "sha256": "62bb7d85ba789124734fe45e148ab4ec0b257de7d8410376365bd2dd213f8b56",
+          "sha256": "b689acdea1136c8f045a87a00bb9a55ee7b00eb5b5694b789546eac82b2bcb34",
           "from": "en",
-          "sourceSha256": "d9a20f18f83752b0c447612d4c677a65336cb2a8b2190a979103a6ee8090a25a"
+          "sourceSha256": "441b9f411aff0e9fc2d354f73af4896bd18984565c8529ee59892ae2456d9049"
         }
       }
     },
@@ -3508,13 +3508,13 @@
       "files": {
         "en": {
           "path": "CHANGELOG.md",
-          "sha256": "6fc1fdb795c50bdff67fb85208205f899010b92c947cd22296361a77c56053a6"
+          "sha256": "ae0864dc2e03c9d158dbdf6f1b5f863ec347ef3e7ea89bbfc1ab5322bec0da19"
         },
         "ko": {
           "path": "CHANGELOG.ko.md",
-          "sha256": "f605f53072fca91bf58e60907c835d0cca8025ea61e26695d3e536b29d416085",
+          "sha256": "12c8189bd500afa910d2f01836fa0a090f32d8478f27e5f65b87cccaf26cbf61",
           "from": "en",
-          "sourceSha256": "6fc1fdb795c50bdff67fb85208205f899010b92c947cd22296361a77c56053a6"
+          "sourceSha256": "ae0864dc2e03c9d158dbdf6f1b5f863ec347ef3e7ea89bbfc1ab5322bec0da19"
         }
       }
     },

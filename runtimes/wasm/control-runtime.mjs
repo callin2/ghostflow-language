@@ -1650,7 +1650,9 @@ export class ControlRuntime {
         catch { validPayload = false; }
         value = validPayload ? rawValue : 0;
       }
-      normalizedSamples.set(sensorName, { epoch, id, timestampMs, value, quality: validPayload ? quality : 'Invalid' });
+      // As in the Rust conditioner, only Good observations can acquire a payload fault.
+      const good = quality === 'Good' || quality === SignalConditioner.quality.Good;
+      normalizedSamples.set(sensorName, { epoch, id, timestampMs, value, quality: good && !validPayload ? 'Invalid' : quality });
     }
 
     const dueValues = new Map();
