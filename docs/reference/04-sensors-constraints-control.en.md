@@ -184,7 +184,10 @@ The diagram below shows the same order, including where each fault arises.
 
 **Freshness and hold.**
 
-- An explicit `Disconnected` or `Invalid` propagates immediately.
+- Explicit non-`Good` quality is preserved even if a numeric payload is outside
+  its type domain. Only `Good` candidates can become `Invalid` on payload
+  validation. Malformed packet field types are still rejected. This keeps
+  producer faults distinguishable from invalid measurements.
 - When no new sample arrives, the last valid value may be used until `stale_after`.
   At the limit, the input becomes `Stale`.
 - Holding the last value without limit is **not** the default. A bounded hold needs a

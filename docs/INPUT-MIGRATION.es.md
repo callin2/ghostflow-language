@@ -101,9 +101,10 @@ admitidas usan muestras de calidad tipadas.
 | Duration | Entero seguro no negativo, en milisegundos |
 | Date, TimeOfDay, DateTime | Sus dominios de enteros exactos existentes |
 
-- Las observaciones numéricas fraccionarias o fuera de rango pasan a Invalid
-  antes del acondicionamiento. Los tipos de registro del host mal formados
-  siguen rechazándose.
+- Una observación Good con un valor numérico fuera del dominio de su tipo (por
+  ejemplo, un Int fraccionario) pasa a Invalid antes del acondicionamiento. Un fallo
+  explícito del productor conserva su calidad. Los campos del registro del host con
+  tipos incorrectos siguen rechazándose.
 - No se infiere ninguna conversión a Number, ningún redondeo ni ninguna
   confianza en el reloj.
 - Los tipos exactos usan el filtro de identidad predeterminado sin cambios. Los

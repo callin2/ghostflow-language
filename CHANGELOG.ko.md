@@ -11,6 +11,10 @@ Daily와 DailySlots 실행기는 `schedule_checkpoint`와 `restore_schedule_chec
 
 ## 미출시
 
+### 2026-12-10 - 숫자 입력 패킷이 전달한 고장 보존 ([#531](https://github.com/callin2/ghostflow-language/issues/531))
+
+참조 WASM 호스트는 사용할 수 없는 숫자 payload만을 이유로 명시적인 입력 고장을 `Invalid`로 바꾸지 않습니다. 예를 들어 `Disconnected`와 `0.5`를 담은 `Int` 패킷은 `case`에 `Disconnected`로 전달되며, 같은 값이 `Good`이면 여전히 `Invalid`입니다(레퍼런스 §4.2). 패킷 필드 타입이 잘못되면 계속 오류로 처리합니다. 일반 및 framed WASM 회귀 시험은 고장 사유와 작성자가 지정한 응답을 검증합니다. 소스·GFB·ABI 형식은 바뀌지 않습니다.
+
 ### 2026-11-18 - 고정 시간을 사용하는 순차 운전의 예정 표시 ([#622](https://github.com/callin2/ghostflow-language/issues/622))
 
 한 번 실행하고 대기로 돌아오는 순차 운전은 단계 시간이 고정값이거나 운전 설정일 때 이후 단계를 운행도에 표시할 수 있습니다. 정지 입력을 처리하는 Result `case`가 정상 입력값을 그대로 사용하고 오류를 `recover`와 같은 방식으로 처리하는 경우도 포함합니다. 예정 계산은 대기 상태에서 끝나며 제어 코드의 실행 동작은 바뀌지 않습니다.
