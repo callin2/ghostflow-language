@@ -362,6 +362,13 @@ impl ScanDriver {
     /// Evaluates one complete, validated host frame. Only a successful core
     /// evaluation advances the scan sequence and logical clock.
     pub fn scan(&mut self, frame: ScanFrameV1) -> Result<ScanOutcomeV1> {
+        self.scan_committed(&frame)?;
+        Ok(self.owned_outcome(&frame))
+    }
+
+    /// Commit without copying the trace. Read `runtime().journal().back()`
+    /// after success, before the next mutable operation on this driver.
+    pub fn scan_committed(&mut self, frame: &ScanFrameV1) -> Result<()> {
         self.scan_inner(frame, None, None, None)
     }
     pub fn scan_with_resource_binding(
@@ -369,7 +376,8 @@ impl ScanDriver {
         frame: ScanFrameV1,
         binding: &[u8],
     ) -> Result<ScanOutcomeV1> {
-        self.scan_inner(frame, None, None, Some(binding))
+        self.scan_inner(&frame, None, None, Some(binding))?;
+        Ok(self.owned_outcome(&frame))
     }
 
     /// Evaluates a complete context frame with explicit clock and context facts.
@@ -381,6 +389,18 @@ impl ScanDriver {
         clock: ClockSnapshot<'_>,
         facts: &Facts,
     ) -> Result<ScanOutcomeV1> {
+        self.scan_with_context_committed(&frame, clock, facts)?;
+        Ok(self.owned_outcome(&frame))
+    }
+
+    /// Commit without copying the trace. Read `runtime().journal().back()`
+    /// after success, before the next mutable operation on this driver.
+    pub fn scan_with_context_committed(
+        &mut self,
+        frame: &ScanFrameV1,
+        clock: ClockSnapshot<'_>,
+        facts: &Facts,
+    ) -> Result<()> {
         if clock.monotonic_ms != frame.logical_time_ms {
             return Err(Error::new(
                 "context clock does not match frame logical time",
@@ -402,6 +422,18 @@ impl ScanDriver {
         clock: ClockSnapshot<'_>,
         facts: &[crate::solar_runtime::SolarInput<'_>],
     ) -> Result<ScanOutcomeV1> {
+        self.scan_with_solar_committed(&frame, clock, facts)?;
+        Ok(self.owned_outcome(&frame))
+    }
+
+    /// Commit without copying the trace. Read `runtime().journal().back()`
+    /// after success, before the next mutable operation on this driver.
+    pub fn scan_with_solar_committed(
+        &mut self,
+        frame: &ScanFrameV1,
+        clock: ClockSnapshot<'_>,
+        facts: &[crate::solar_runtime::SolarInput<'_>],
+    ) -> Result<()> {
         if clock.monotonic_ms != frame.logical_time_ms {
             return Err(Error::new(
                 "schedule clock does not match frame logical time",
@@ -430,6 +462,19 @@ impl ScanDriver {
         facts: &[ScheduleInput<'_>],
         version: u16,
     ) -> Result<ScanOutcomeV1> {
+        self.scan_with_schedules_committed(&frame, clock, facts, version)?;
+        Ok(self.owned_outcome(&frame))
+    }
+
+    /// Commit without copying the trace. Read `runtime().journal().back()`
+    /// after success, before the next mutable operation on this driver.
+    pub fn scan_with_schedules_committed(
+        &mut self,
+        frame: &ScanFrameV1,
+        clock: ClockSnapshot<'_>,
+        facts: &[ScheduleInput<'_>],
+        version: u16,
+    ) -> Result<()> {
         if clock.monotonic_ms != frame.logical_time_ms {
             return Err(Error::new(
                 "schedule clock does not match frame logical time",
@@ -476,12 +521,12 @@ impl ScanDriver {
 
     fn scan_inner(
         &mut self,
-        frame: ScanFrameV1,
+        frame: &ScanFrameV1,
         context: Option<(ClockSnapshot<'_>, &Facts)>,
         schedules: Option<(ClockSnapshot<'_>, &[ScheduleInput<'_>], u16)>,
         resource_binding: Option<&[u8]>,
-    ) -> Result<ScanOutcomeV1> {
-        self.validate_scan_frame(&frame)?;
+    ) -> Result<()> {
+        self.validate_scan_frame(frame)?;
         if let Some(alarms) = &self.alarms {
             alarms.preflight()?;
         }
@@ -567,10 +612,10 @@ impl ScanDriver {
             } else {
                 runtime.tick_at(frame.logical_time_ms)
             };
-            result.map(Clone::clone)
+            result.map(|_| ())
         });
         let trace = match result {
-            Ok(record) => record,
+            Ok(()) => self.runtime.journal().back().expect("successful tick"),
             Err(error) => {
                 // A rejected core evaluation must not leave a partial frame for
                 // a subsequent legacy tick or another framed attempt.
@@ -582,7 +627,7 @@ impl ScanDriver {
             alarms.observe(frame.scan_id, frame.logical_time_ms, &trace.state_after);
         }
         if let Some(owner) = &mut self.stage_accounting {
-            owner.observe(frame.logical_time_ms, &trace);
+            owner.observe(frame.logical_time_ms, trace);
         }
         self.last_time_ms = Some(frame.logical_time_ms);
         if let Some(restart) = &mut self.restart {
@@ -593,11 +638,20 @@ impl ScanDriver {
         } else {
             Some(frame.scan_id + 1)
         };
-        Ok(ScanOutcomeV1 {
+        Ok(())
+    }
+
+    fn owned_outcome(&self, frame: &ScanFrameV1) -> ScanOutcomeV1 {
+        ScanOutcomeV1 {
             scan_id: frame.scan_id,
             logical_time_ms: frame.logical_time_ms,
-            trace,
-        })
+            trace: self
+                .runtime
+                .journal()
+                .back()
+                .expect("successful tick")
+                .clone(),
+        }
     }
 
     /// Explicitly named alias for adapters that prefer the ABI terminology.
