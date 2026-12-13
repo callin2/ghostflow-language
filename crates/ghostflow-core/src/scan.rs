@@ -645,7 +645,12 @@ impl ScanDriver {
         ScanOutcomeV1 {
             scan_id: frame.scan_id,
             logical_time_ms: frame.logical_time_ms,
-            trace: self.runtime.journal().back().expect("successful tick").clone(),
+            trace: self
+                .runtime
+                .journal()
+                .back()
+                .expect("successful tick")
+                .clone(),
         }
     }
 
