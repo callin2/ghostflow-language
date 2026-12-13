@@ -689,11 +689,7 @@ fn manifest_capability_type(value: &str, label: &str) -> Result<&'static str> {
     }
 }
 
-fn verify_lifecycle_manifest(manifest: &Value, bytecode: &[u8]) -> Result<()> {
-    let module = ghostflow_core::Module::load(bytecode).map_err(|error| PortablePackageError {
-        code: ErrorCode::BytecodeRejected,
-        message: format!("native artifact validation failed: {error}"),
-    })?;
+fn verify_lifecycle_manifest(manifest: &Value, module: &ghostflow_core::Module) -> Result<()> {
     match module.lifecycle() {
         Some(lifecycle) => {
             let expected = serde_json::json!({
@@ -2121,16 +2117,12 @@ fn initial_type(
     }
 }
 
-fn verify_debounce_bindings(manifest: &Value, bytecode: &[u8]) -> Result<()> {
-    use ghostflow_core::{Module, Type, Value as MachineValue};
-    let module = Module::load(bytecode).map_err(|error| PortablePackageError {
-        code: ErrorCode::BytecodeRejected,
-        message: format!("native artifact validation failed: {error}"),
-    })?;
+fn verify_debounce_bindings(manifest: &Value, module: &ghostflow_core::Module) -> Result<()> {
+    use ghostflow_core::{Type, Value as MachineValue};
     if matches!(module.bytecode_format_version(), 11 | 16 | 26) {
-        verify_config_bindings(manifest, &module)?;
+        verify_config_bindings(manifest, module)?;
     } else {
-        verify_window_bindings(manifest, &module)?;
+        verify_window_bindings(manifest, module)?;
     }
     let inputs: HashMap<_, _> = module.input_fields().collect();
     let states: HashMap<_, _> = module
@@ -2234,13 +2226,8 @@ fn verify_debounce_bindings(manifest: &Value, bytecode: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn verify_adapt_bindings(manifest: &Value, bytecode: &[u8]) -> Result<()> {
+fn verify_adapt_bindings(manifest: &Value, module: &ghostflow_core::Module) -> Result<()> {
     let Some(policy) = manifest.get("adaptPolicy") else {
-        let module =
-            ghostflow_core::Module::load(bytecode).map_err(|error| PortablePackageError {
-                code: ErrorCode::ManifestMismatch,
-                message: error.to_string(),
-            })?;
         if module
             .strategy_bindings()
             .any(|(name, _, _, _)| name != "control")
@@ -2276,10 +2263,6 @@ fn verify_adapt_bindings(manifest: &Value, bytecode: &[u8]) -> Result<()> {
             code: ErrorCode::ManifestMismatch,
             message: "adaptive strategies must be an array".into(),
         })?;
-    let module = ghostflow_core::Module::load(bytecode).map_err(|error| PortablePackageError {
-        code: ErrorCode::ManifestMismatch,
-        message: error.to_string(),
-    })?;
     let bindings: Vec<_> = module.strategy_bindings().collect();
     if descriptors.is_empty() || descriptors.len() != bindings.len() {
         return fail(
@@ -4010,7 +3993,7 @@ pub fn verify_portable_package_with_signature_policy(
     })?;
     let manifest = parse_embedded_canonical_json(&manifest_bytes, "manifest", profile.limits)?;
     let source_map = parse_embedded_canonical_json(&source_map_bytes, "sourceMap", profile.limits)?;
-    verify_lifecycle_manifest(&manifest, core_bytecode)?;
+    verify_lifecycle_manifest(&manifest, &module)?;
     verify_manifest(
         &manifest,
         &payload.manifest.format,
@@ -4073,8 +4056,8 @@ pub fn verify_portable_package_with_signature_policy(
     if profile_version == 28 {
         verify_daily_window_run_bindings(&manifest, &module)?;
     }
-    verify_adapt_bindings(&manifest, core_bytecode)?;
-    verify_debounce_bindings(&manifest, core_bytecode)?;
+    verify_adapt_bindings(&manifest, &module)?;
+    verify_debounce_bindings(&manifest, &module)?;
     verify_source_map(
         &source_map,
         &payload.source,
