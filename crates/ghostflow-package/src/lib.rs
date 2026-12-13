@@ -273,6 +273,10 @@ impl VerifiedPackage {
     pub fn bytecode_len(&self) -> usize {
         self.bytecode.len()
     }
+    /// Transfer the original verified artifact, including any outer wrapper.
+    pub fn into_bytecode(self) -> Vec<u8> {
+        self.bytecode
+    }
     pub fn bytecode_copy(&self) -> Vec<u8> {
         self.bytecode.clone()
     }
