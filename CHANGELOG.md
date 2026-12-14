@@ -8,6 +8,10 @@ Daily and DailySlots runtimes can now export and restore exact-Program terminal 
 
 ## Unreleased
 
+### 2026-12-14 — Sequential operator checkpoints (Reference §§3, 5.2)
+
+The opt-in Rust profile accepts `operator-32` at revision 32 instead of exhausting a 32-entry history. GFCX5 replaces sequential IDs and live UTC Range history with a revision and per-row days. It imports validated sequential GFCX4 records; default hosts retain explicit histories. Native `context_runtime_tests::sequential` covers 1,000 edits, eight daily starts for a year, rewind and restart.
+
 ### 2026-12-10 - Preserve producer faults on numeric input packets ([#531](https://github.com/callin2/ghostflow-language/issues/531))
 
 The reference WASM host no longer replaces an explicit input fault with `Invalid` merely because the numeric payload is unusable. For example, an `Int` packet carrying `Disconnected` and `0.5` now reaches `case` as `Disconnected`, while the same payload with `Good` is still `Invalid` (Reference §4.2). Malformed packet field types remain errors. Plain and framed WASM regressions cover both fault reasons and authored responses; source, GFB and ABI formats are unchanged.

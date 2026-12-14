@@ -281,6 +281,8 @@ input restart_event: Bool;
 - **它不做什么。** 这一契约只提供事件和原因。它不恢复 VM 或定时器内存。在第一次判定之前，物理输出由设备安装策略和输出渲染器负责。
 
 
+**顺序操作员模式。** 主机可在激活后、恢复或扫描前调用 `enable_sequential_operator_settings()`。只有当前版本的有效 `OperatorEdit` 批次 `operator-{base_revision}` 使版本加一，上限为 9,007,199,254,740,991。拒绝时不发布故障或更改。版本代表全部历史 ID，GFCX5 无需增长的列表。迁移 GFCX4 要求完整的连续 ID 和有效操作员状态。任意 ID、生产者和临时返回须使用显式记录历史的默认模式。`preflight_operator_settings` 只检查值和计划约束，扫描时再次验证。
+
 ## 5.3 独立于 Cabinet-view 的观测模型
 
 <a id="53-renderer-독립-관찰-모델"></a>

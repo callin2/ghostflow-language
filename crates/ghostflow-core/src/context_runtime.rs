@@ -421,12 +421,62 @@ pub(crate) struct ContextRuntime {
     settings_revision: u64,
     last_event_position: Option<u64>,
     event_ids: BTreeSet<String>,
+    sequential_operator: bool,
+    restored_once: bool,
     calendar_revisions: BTreeMap<(String, String), crate::work_calendar::WorkCalendarSnapshot>,
     capacity: usize,
     clock: ScheduleClockGate,
 }
 
 impl ContextRuntime {
+    fn preflight_consumers(
+        &self,
+        descriptors: &[PulseDescriptor],
+        candidates: &[(usize, ConfigValue, u64)],
+        trusted_wall_ms: Option<u64>,
+    ) -> Result<()> {
+        for (descriptor, engine) in descriptors.iter().zip(&self.engines) {
+            let PulseDescriptor::Context(d) = descriptor else {
+                continue;
+            };
+            let id = match &d.definition {
+                ScheduleDefinition::Periodic { every, .. } => every.id,
+                ScheduleDefinition::UtcRange {
+                    duration, start, ..
+                } => {
+                    if start.id != 0 {
+                        start.id
+                    } else {
+                        duration.id
+                    }
+                }
+                ScheduleDefinition::ConfigDailySlots { config_id, .. } => *config_id,
+                _ => continue,
+            };
+            let Some((index, value, _)) = candidates
+                .iter()
+                .find(|(i, _, _)| self.configs[*i].descriptor.id == id)
+            else {
+                continue;
+            };
+            let proposal = match value {
+                ConfigValue::Scalar(Value::Number(n))
+                    if self.configs[*index].descriptor.semantic_type == "TimeOfDay" =>
+                {
+                    SettingValue::SharedTimeOfDay(*n as u64)
+                }
+                ConfigValue::Scalar(Value::Number(n)) => SettingValue::SharedDuration(*n as u64),
+                ConfigValue::Slots(slots) => SettingValue::SharedSlots(slots.clone()),
+                _ => return Err(invalid("missing setting payload for schedule")),
+            };
+            engine
+                .as_ref()
+                .ok_or_else(|| invalid("context engine binding mismatch"))?
+                .preflight_setting(d, Some(&proposal), trusted_wall_ms)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn settings_revision(&self) -> u64 {
         self.settings_revision
     }
@@ -440,6 +490,107 @@ impl ContextRuntime {
             ConfigValue::Scalar(value) => Some(*value),
             ConfigValue::Slots(_) => None,
         }
+    }
+}
+
+impl crate::Runtime {
+    fn settings_descriptors(&self) -> Result<&[PulseDescriptor]> {
+        let selected = self
+            .active_strategy
+            .ok_or_else(|| invalid("inactive context"))?;
+        let requirements = self
+            .module
+            .as_ref()
+            .and_then(|m| m.schedule_requirements())
+            .ok_or_else(|| invalid("no context requirements"))?;
+        Ok(&requirements.strategies[selected].schedules)
+    }
+
+    /// Opt in immediately after activation, before restoration or the first scan.
+    /// Only successful operator edits named `operator-{base_revision}` are accepted.
+    /// This excludes temporary returns, so deleted row keys cannot be reintroduced.
+    pub fn enable_sequential_operator_settings(&mut self) -> Result<()> {
+        let context = self
+            .context_runtime
+            .as_mut()
+            .ok_or_else(|| invalid("no context runtime"))?;
+        if self.next_tick != 1
+            || context.restored_once
+            || context.settings_revision != 0
+            || context.sequential_operator
+        {
+            return Err(invalid("sequential settings require fresh activation"));
+        }
+        context.sequential_operator = true;
+        for engine in context.engines.iter_mut().flatten() {
+            engine.enable_sequential_range();
+        }
+        Ok(())
+    }
+
+    /// Validate a proposed operator batch without assigning keys or publishing an emission.
+    /// The actual scan repeats these checks against its own clock and current state.
+    pub fn preflight_operator_settings(
+        &self,
+        changes: &[SettingChange],
+        trusted_wall_ms: Option<u64>,
+    ) -> Result<()> {
+        let context = self
+            .context_runtime
+            .as_ref()
+            .ok_or_else(|| invalid("no context runtime"))?;
+        if changes.is_empty()
+            || changes.len() > context.configs.len()
+            || context.settings_revision >= MAX_EXACT
+            || trusted_wall_ms.is_some_and(|ms| ms > 253_402_300_799_999)
+        {
+            return Err(invalid("invalid operator settings batch"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut candidates = Vec::with_capacity(changes.len());
+        for change in changes {
+            let (index, stream) = context
+                .configs
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.descriptor.id == change.id && c.descriptor.operator_editable)
+                .ok_or_else(|| invalid("unknown or readonly operator setting"))?;
+            if !seen.insert(change.id) {
+                return Err(invalid("duplicate operator setting"));
+            }
+            let (value, next_key) = change
+                .result
+                .as_ref()
+                .ok()
+                .and_then(|v| stream.validate(&change.semantic_type, v))
+                .ok_or_else(|| invalid("invalid operator settings payload"))?;
+            candidates.push((index, value, next_key));
+        }
+        context.preflight_consumers(self.settings_descriptors()?, &candidates, trusted_wall_ms)
+    }
+
+    /// Borrow the committed value, including allocated TimeSlots row keys.
+    pub fn context_setting(&self, id: u32) -> Option<&ConfigValue> {
+        self.context_runtime
+            .as_ref()?
+            .configs
+            .iter()
+            .find(|c| c.descriptor.id == id)?
+            .current
+            .as_ref()
+            .ok()
+    }
+
+    /// Read the committed live UTC Range view without reconstructing a journal.
+    pub fn context_live_range(&self, site: u32) -> Option<crate::context_schedule::LiveRange<'_>> {
+        let index = self
+            .settings_descriptors()
+            .ok()?
+            .iter()
+            .position(|d| matches!(d, PulseDescriptor::Context(s) if s.site == site))?;
+        self.context_runtime.as_ref()?.engines[index]
+            .as_ref()?
+            .live_range()
     }
 }
 
@@ -580,6 +731,8 @@ impl ContextRuntime {
             settings_revision: 0,
             last_event_position: None,
             event_ids: BTreeSet::new(),
+            sequential_operator: false,
+            restored_once: false,
             calendar_revisions: BTreeMap::new(),
             capacity: activation.terminal_capacity,
             clock: ScheduleClockGate::new(9_007_199_254_740_991, activation.boot_epoch)?,
@@ -987,7 +1140,15 @@ impl ContextRuntime {
                 || self.event_ids.contains(&event.event_id)
                 || event.changes.is_empty()
                 || event.changes.len() > self.configs.len()
-                || self.event_ids.len() >= self.capacity
+                || self.settings_revision >= MAX_EXACT
+                || event.position > MAX_EXACT
+                || if self.sequential_operator {
+                    event.origin != SettingsOrigin::OperatorEdit
+                        || event.event_id != format!("operator-{}", self.settings_revision)
+                        || event.changes.iter().any(|change| change.result.is_err())
+                } else {
+                    self.event_ids.len() >= self.capacity
+                }
             {
                 return Err(invalid("invalid or stale settings transaction"));
             }
@@ -1071,58 +1232,12 @@ impl ContextRuntime {
                 }
             }
             if group_fault.is_none() && explicit_fault.is_none() {
-                let proposal = |id| {
-                    candidates
-                        .iter()
-                        .find(|(index, _, _)| self.configs[*index].descriptor.id == id)
-                        .and_then(|(index, value, _)| match value {
-                            ConfigValue::Scalar(Value::Number(n)) => {
-                                if self.configs[*index].descriptor.semantic_type == "TimeOfDay" {
-                                    Some(SettingValue::SharedTimeOfDay(*n as u64))
-                                } else {
-                                    Some(SettingValue::SharedDuration(*n as u64))
-                                }
-                            }
-                            ConfigValue::Slots(slots) => {
-                                Some(SettingValue::SharedSlots(slots.clone()))
-                            }
-                            _ => None,
-                        })
-                };
-                for (index, descriptor) in descriptors.iter().enumerate() {
-                    let PulseDescriptor::Context(d) = descriptor else {
-                        continue;
-                    };
-                    let config_id = match &d.definition {
-                        ScheduleDefinition::Periodic { every, .. } => every.id,
-                        ScheduleDefinition::UtcRange {
-                            duration, start, ..
-                        } => {
-                            if start.id != 0 {
-                                start.id
-                            } else {
-                                duration.id
-                            }
-                        }
-                        ScheduleDefinition::ConfigDailySlots { config_id, .. } => *config_id,
-                        _ => 0,
-                    };
-                    if config_id == 0 || !changes.contains(&config_id) {
-                        continue;
-                    }
-                    let engine = self.engines[index]
-                        .as_ref()
-                        .ok_or_else(|| invalid("context engine binding mismatch"))?;
-                    engine.preflight_setting(
-                        d,
-                        proposal(config_id).as_ref(),
-                        if matches!(clock.trust, ClockTrust::Trusted) {
-                            clock.wall_ms
-                        } else {
-                            None
-                        },
-                    )?;
-                }
+                let wall = clock
+                    .wall_ms
+                    .filter(|_| matches!(clock.trust, ClockTrust::Trusted));
+                self.preflight_consumers(descriptors, &candidates, wall)?;
+            } else if self.sequential_operator {
+                return Err(invalid("invalid operator settings payload"));
             }
             if let Some(fault) = group_fault.or(explicit_fault) {
                 let next_revision = self
@@ -1153,7 +1268,9 @@ impl ContextRuntime {
                 staged.runtime.settings_revision = next_revision;
             }
             staged.runtime.last_event_position = Some(event.position);
-            staged.runtime.event_ids.insert(event.event_id.clone());
+            if !self.sequential_operator {
+                staged.runtime.event_ids.insert(event.event_id.clone());
+            }
         }
         for config in &staged.runtime.configs {
             config.project(inputs);

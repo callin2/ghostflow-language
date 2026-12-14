@@ -278,6 +278,8 @@ These exact reserved declarations are a fragment of a control body. They work as
 - **What it does not do.** This contract supplies an event and a cause only. It does not restore VM or timer memory. Before the first decision, physical outputs are owned by the device installation policy and the output renderer.
 
 
+**Sequential operator profile.** A host may call `enable_sequential_operator_settings()` after activation, before restore or scanning. Only valid `OperatorEdit` batches named `operator-{base_revision}` at the current revision advance it by one, up to 9,007,199,254,740,991. Rejections publish no fault or change. The revision proves the entire ID prefix, so GFCX5 needs no growing ID list. Migration requires a complete GFCX4 prefix and valid operator state. Arbitrary IDs, producers and temporary returns require the default profile with explicit history. `preflight_operator_settings` checks values and schedule constraints without committing; the scan validates again.
+
 ## 5.3 Cabinet-view-independent observation model
 
 <a id="53-renderer-독립-관찰-모델"></a>

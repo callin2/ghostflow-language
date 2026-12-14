@@ -11,6 +11,10 @@ Daily와 DailySlots 실행기는 `schedule_checkpoint`와 `restore_schedule_chec
 
 ## 미출시
 
+### 2026-12-14 — 순차 운영자 저장 방식 (참조 §§3, 5.2)
+
+Rust 호스트가 순차 방식을 선택하면 이력이 32개로 가득 차도 버전 32에서 `operator-32`를 받습니다. GFCX5는 순차 ID와 변경 가능한 UTC Range 이력 대신 버전과 행별 날짜를 저장합니다. 검증한 순차 GFCX4 기록을 가져오며 기본 방식은 개별 이력을 유지합니다. `context_runtime_tests::sequential`에서 설정 1,000회, 1년간 하루 8회 시작, 시계 역행과 재시작을 검사합니다.
+
 ### 2026-12-10 - 숫자 입력 패킷이 전달한 고장 보존 ([#531](https://github.com/callin2/ghostflow-language/issues/531))
 
 참조 WASM 호스트는 사용할 수 없는 숫자 payload만을 이유로 명시적인 입력 고장을 `Invalid`로 바꾸지 않습니다. 예를 들어 `Disconnected`와 `0.5`를 담은 `Int` 패킷은 `case`에 `Disconnected`로 전달되며, 같은 값이 `Good`이면 여전히 `Invalid`입니다(레퍼런스 §4.2). 패킷 필드 타입이 잘못되면 계속 오류로 처리합니다. 일반 및 framed WASM 회귀 시험은 고장 사유와 작성자가 지정한 응답을 검증합니다. 소스·GFB·ABI 형식은 바뀌지 않습니다.
