@@ -383,7 +383,7 @@ function validateGfb1(bytes) {
     fail('invalid-bytecode-format', 'bytecode is not GFB1');
   }
   const version = bytes[4] | (bytes[5] << 8);
-  if (![1, 2, 3, 4, 11, 16, 18, 21, 22, 26, 27, 28, 29].includes(version)) fail('unsupported-bytecode-version', 'unsupported GFB format version');
+  if (![1, 2, 3, 4, 11, 16, 18, 19, 20, 21, 22, 26, 27, 28, 29].includes(version)) fail('unsupported-bytecode-version', 'unsupported GFB format version');
   if (version === 22) {
     if (bytes.byteLength < 16) fail('invalid-bytecode-format', 'truncated GFB22 lifecycle envelope');
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -426,7 +426,51 @@ function validateGfbLifecycle(bytes, lifecycle) {
   if (canonicalJson(expected) !== canonicalJson(lifecycle)) fail('manifest-mismatch', 'lifecycle metadata does not match GFB22');
 }
 
+function validateLiveRange(manifest, version, runtimeAbi) {
+  const slots = version === '20';
+  const schedule = manifest.schedules?.[0];
+  const policy = schedule?.policy;
+  const basis = policy?.basis;
+  if (!['19', '20'].includes(version) || manifest.format !== `GhostFlow/control-v${version}`
+    || runtimeAbi !== 'GhostFlow/context-scan-abi-v5') {
+    fail('unsupported-runtime-abi', 'live Range requires matching GFB19/20, manifest and context-scan-abi-v5');
+  }
+  if (!Array.isArray(manifest.schedules) || manifest.schedules.length !== 1
+    || !Array.isArray(manifest.configs) || !Array.isArray(manifest.signals) || manifest.signals.length
+    || schedule?.kind !== (slots ? 'daily-slots' : 'daily') || schedule.timezone !== 'UTC'
+    || schedule.dstMissing !== 'skip' || schedule.dstRepeated !== 'first' || schedule.day !== undefined
+    || basis?.kind !== 'range' || !Number.isSafeInteger(basis.durationMs) || basis.durationMs <= 0
+    || policy.when !== 'true' || policy.cancelWhen !== 'false' || policy.clock !== 'trusted_only'
+    || policy.recovery !== 'baseline' || policy.fallback !== 'skip') {
+    fail('manifest-mismatch', 'expected one fixed-duration UTC live Range');
+  }
+  const config = manifest.configs.find(c => c?.name === (slots ? schedule.selectedConfig : basis.startConfig));
+  if (config?.settings?.access !== 'operator'
+    || manifest.configs.some(c => c !== config && (c?.type === 'TimeOfDay' || c?.capacity !== undefined))) {
+    fail('manifest-mismatch', 'live Range requires one operator start and only scalar companion settings');
+  }
+  if (!slots) {
+    if (config.type !== 'TimeOfDay' || config.id !== basis.startConfigId || config.value !== schedule.atMs) {
+      fail('manifest-mismatch', 'Daily start differs from TimeOfDay config');
+    }
+    manifestTimeConfig(config, 'Daily start', true);
+    return;
+  }
+  const { gridMs, capacity, value } = config;
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 8
+    || !Number.isSafeInteger(gridMs) || gridMs <= 0 || gridMs % 60000 || 86400000 % gridMs
+    || config.type !== `TimeSlots<${gridMs}ms,${capacity}>` || gridMs !== schedule.gridMs
+    || !Array.isArray(value) || value.length > capacity || !Array.isArray(schedule.slots)
+    || value.length !== schedule.slots.length || value.some((ms, i) => !Number.isSafeInteger(ms)
+      || ms < 0 || ms >= 86400000 || ms % gridMs || (i && ms <= value[i - 1]) || ms / 60000 !== schedule.slots[i])) {
+    fail('manifest-mismatch', 'DailySlots differs from bounded TimeSlots config');
+  }
+}
+
 function validateConfigStreamPackageProfile(manifest, version, runtimeAbi) {
+  if (['19', '20'].includes(version) || ['GhostFlow/control-v19', 'GhostFlow/control-v20'].includes(manifest.format)) {
+    return validateLiveRange(manifest, version, runtimeAbi);
+  }
   const rollingOwnerAbi = runtimeAbi === 'GhostFlow/rolling-output-owner-abi-v1';
   if (version === '29' || manifest.format === 'GhostFlow/control-v29' || rollingOwnerAbi) {
     if (version !== '29' || manifest.format !== 'GhostFlow/control-v29' || !rollingOwnerAbi) {
@@ -799,7 +843,7 @@ function validateEmbeddedArtifacts(payload) {
 
   exactObject(payload.bytecode, ['format', 'version', 'sha256', 'contentBase64'], 'payload.bytecode');
   if (payload.bytecode.format !== 'GFB1') fail('invalid-bytecode-format', 'payload bytecode format must be GFB1');
-  if (!['1', '2', '3', '4', '11', '16', '18', '21', '22', '26', '27', '28', '29'].includes(payload.bytecode.version)) fail('unsupported-bytecode-version', 'unsupported payload bytecode version');
+  if (!['1', '2', '3', '4', '11', '16', '18', '19', '20', '21', '22', '26', '27', '28', '29'].includes(payload.bytecode.version)) fail('unsupported-bytecode-version', 'unsupported payload bytecode version');
   digestValue(payload.bytecode.sha256, 'payload.bytecode.sha256');
 
   exactObject(payload.manifest, ['format', 'sha256', 'contentBase64'], 'payload.manifest');
@@ -878,6 +922,7 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   if ((bytecodeVersion === '22') !== (lifecycle !== null)) fail('manifest-mismatch', 'GFB22 bytecode requires matching lifecycle metadata');
   if (lifecycle) validateGfbLifecycle(artifacts.bytecode, manifest.lifecycle);
   const civilManifest = profileVersion === '21';
+  const liveRange = ['19', '20'].includes(profileVersion);
   const calendarManifest = profileVersion === '18';
   const weekdayManifest = profileVersion === '26';
   const manifestKeys = ['format', 'name', 'inputs', 'outputs', 'sensors', 'schedules', 'timers', 'signals', 'configs', 'bytecodeSha256'];
@@ -984,9 +1029,9 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   for (const [index, schedule] of manifest.schedules.entries()) {
     if (!isPlainObject(schedule)) fail('manifest-mismatch', `manifest.schedules[${index}] must be an object`);
     const name = ghostName(schedule.name, `manifest.schedules[${index}].name`);
-    if (!civilManifest && !['11', '16', '27', '28'].includes(profileVersion)) {
+    if (!civilManifest && !liveRange && !['11', '16', '27', '28'].includes(profileVersion)) {
       addGenerated(schedule.dueInput, `__gf_schedule_due_${name}`, `manifest.schedules[${index}].dueInput`);
-    } else if (['11', '16', '27', '28'].includes(profileVersion) && Object.hasOwn(schedule, 'dueInput')) {
+    } else if ((liveRange || ['11', '16', '27', '28'].includes(profileVersion)) && Object.hasOwn(schedule, 'dueInput')) {
       fail('manifest-mismatch', `manifest.schedules[${index}].dueInput cannot supply a runtime-owned due value`);
     }
   }
@@ -996,15 +1041,17 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   }
   for (const [index, config] of manifest.configs.entries()) {
     if (!isPlainObject(config)) fail('manifest-mismatch', `manifest.configs[${index}] must be an object`);
-    manifestCapabilityType(config.type, `manifest.configs[${index}].type`);
+    if (profileVersion !== '20' || config.capacity === undefined) {
+      manifestCapabilityType(config.type, `manifest.configs[${index}].type`);
+    }
     manifestCanonicalUnit(config, `manifest.configs[${index}]`);
     manifestDisplayUnit(config, `manifest.configs[${index}]`);
-    const stream = ['11', '16'].includes(profileVersion);
+    const stream = liveRange || ['11', '16'].includes(profileVersion);
     if (stream && (!Number.isInteger(config.id) || config.id <= 0 || config.id > 0xffff_ffff)) fail('manifest-mismatch', `manifest.configs[${index}].id must be a positive u32`);
     manifestIntConfig(config, `manifest.configs[${index}]`, stream);
     manifestTimeConfig(config, `manifest.configs[${index}]`, stream);
   }
-  if (['11', '16'].includes(profileVersion)
+  if ((liveRange || ['11', '16'].includes(profileVersion))
       && new Set(manifest.configs.map(config => config.id)).size !== manifest.configs.length) {
     fail('manifest-mismatch', 'context config IDs must be unique');
   }
@@ -1082,7 +1129,7 @@ export async function verifyPortablePackage(packageValue, options = {}) {
         || !equalBytes(artifacts.bytecode,replay.bytes)) throw new Error('adaptive strategy projection does not match canonical source and bytecode');
     }
     if (!equalBytes(replay.bytes, artifacts.bytecode)) throw new Error('canonical source does not reproduce package bytecode');
-    if ((civilManifest || calendarManifest || profileVersion === '16')
+    if ((liveRange || civilManifest || calendarManifest || profileVersion === '16')
       && canonicalJson(manifest) !== canonicalJson(guarded ? replayManifest
         : monitoringCompatibleManifest(compileSourceSync(sourceText, replayOptions).manifest))) {
       throw new Error('context schedule manifest does not match exact owner source lowering');
