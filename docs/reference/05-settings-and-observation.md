@@ -281,6 +281,8 @@ input restart_event: Bool;
 - **하지 않는 것.** 이 계약은 이벤트와 원인만 제공합니다. VM이나 timer 기억을 복원하지 않습니다. 첫 판단 전의 물리 출력은 Device 설치 정책과 출력 renderer가 소유합니다.
 
 
+**순차 운영자 방식.** 호스트는 활성화 후 복원이나 첫 판단 전에 `enable_sequential_operator_settings()`를 호출할 수 있습니다. 현재 버전과 일치하는 `operator-{base_revision}` 형식의 유효한 `OperatorEdit` 묶음만 버전을 1씩 올립니다(최대 9,007,199,254,740,991). 거절하면 오류값이나 변경을 반영하지 않습니다. 버전으로 이전 ID 전체를 알 수 있어 GFCX5에 ID 목록을 늘려 저장할 필요가 없습니다. GFCX4는 처음부터 빠짐없는 순차 ID와 유효한 운영자 상태를 확인하고 옮깁니다. 임의 ID, 생산자 입력, 임시 설정 복귀에는 개별 이력을 보관하는 기본 방식을 씁니다. `preflight_operator_settings`는 값과 예약 조건을 반영 없이 검사하며 실제 판단 때 다시 검사합니다.
+
 ## 5.3 cabinet-view 독립 관찰 모델
 
 <a id="53-renderer-독립-관찰-모델"></a>

@@ -594,6 +594,7 @@ schedule morning_watering: Daily {
 - Restoring into a fresh boot does not resume or readmit an occurrence that was already consumed. The next occurrence uses the restored duration or start.
 - An unconsumed interval that is still open may admit only its remaining time.
 - Running out of terminal capacity rejects the scan atomically. Identities are never pruned silently.
+- In the sequential operator profile (§5.2), UTC Range with an editable start or TimeSlots stores the last consumed UTC day per site and current row key (1 for a scalar). That day and earlier days stay closed even after retiming, clock rewind or restore. A paused admission may resume only in the same boot. Deleted keys cannot return, so storage depends on row count rather than uptime.
 
 **Late admission for Run.** The late-admission interval is half-open, so no new admission happens at its end boundary. For a planned time of 08:00, `run(5min, within(10min))` admitted at 08:02 runs on the monotonic clock until 08:07.
 

@@ -281,7 +281,7 @@ impl ConfigStream {
                     } else {
                         (units - units.round()).abs() > 1e-9
                     };
-                    if n < low || n > high || off_grid {
+                    if n < low || n > high || !units.is_finite() || off_grid {
                         return None;
                     }
                 }

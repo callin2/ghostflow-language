@@ -31,11 +31,38 @@ pub struct Engine {
     pending_grace: BTreeMap<String, (u64, String, String)>,
     range: Option<RangeEngine>,
     keyed_range: bool,
+    // Sequential hosts cannot reintroduce deleted keys. For each remaining
+    // row, all UTC days through its latest consumed occurrence are closed.
+    consumed_days: Option<BTreeMap<u64, u64>>,
     range_clock_revision: Option<String>,
     range_calendar_revision: Option<String>,
     civil_evidence: Option<ScheduleEvidence>,
     weekday_mask: Option<u8>,
     date_history: BTreeMap<(String, u64, String, String, String), ScheduledLocalDateFact>,
+}
+
+/// Read-only view of a sequential UTC Range. A paused occurrence can resume
+/// in this boot only. Consumption survives both clock rollback and reboot.
+pub struct LiveRange<'a> {
+    days: &'a BTreeMap<u64, u64>,
+    pub active: bool,
+    pub paused: bool,
+    pub occurrence: Option<&'a RangeFact>,
+}
+
+impl LiveRange<'_> {
+    pub fn consumed(&self, utc_day: u64, key: u64) -> bool {
+        self.days.get(&key).is_some_and(|last| utc_day <= *last)
+    }
+}
+
+fn day_and_key(id: &str) -> (u64, u64) {
+    // Only constructed by utc_range or validated by Engine::restore.
+    let mut parts = id.split(':').skip(1);
+    (
+        parts.next().unwrap().parse().unwrap(),
+        parts.next().unwrap().parse().unwrap(),
+    )
 }
 
 #[derive(Clone)]
@@ -249,6 +276,33 @@ impl Engine {
         self.next_slot_key
     }
 
+    pub(crate) fn enable_sequential_range(&mut self) {
+        if !self.keyed_range && self.range_start_ms.is_none() {
+            return;
+        }
+        let range = self.range.as_mut().unwrap();
+        let mut days = BTreeMap::new();
+        for id in range.terminal_keys() {
+            let (day, key) = day_and_key(id);
+            if !self.keyed_range || self.slots.iter().any(|(k, _)| *k == key) {
+                let last = days.entry(key).or_insert(day);
+                *last = (*last).max(day);
+            }
+        }
+        self.consumed_days = Some(days);
+        range.project_terminals(Vec::new());
+    }
+
+    pub(crate) fn live_range(&self) -> Option<LiveRange<'_>> {
+        let range = self.range.as_ref()?;
+        Some(LiveRange {
+            days: self.consumed_days.as_ref()?,
+            active: range.active_fact().is_some() && !range.paused(),
+            paused: range.paused(),
+            occurrence: range.active_fact(),
+        })
+    }
+
     pub fn effective_setting(&self, desc: &ScheduleDescriptor) -> Option<SettingValue> {
         match desc.definition {
             ScheduleDefinition::Periodic { .. } => self.interval_ms.map(SettingValue::Duration),
@@ -324,6 +378,15 @@ impl Engine {
             } else {
                 b"GFES\x02GFRG\x01".to_vec()
             };
+            if let Some(days) = &self.consumed_days {
+                bytes[4] = 6; // GFES6: typed per-row UTC watermarks, no textual terminal list
+                write_len(&mut bytes, days.len())?;
+                for (key, day) in days {
+                    bytes.extend_from_slice(&key.to_le_bytes());
+                    bytes.extend_from_slice(&day.to_le_bytes());
+                }
+                return Ok(bytes);
+            }
             write_len(&mut bytes, range.terminal_keys().len())?;
             for key in range.terminal_keys() {
                 write_string(&mut bytes, key)?;
@@ -370,6 +433,16 @@ impl Engine {
         boot_epoch: u64,
         capacity: usize,
         bytes: &[u8],
+    ) -> Result<Self> {
+        Self::restore_context(desc, boot_epoch, capacity, bytes, false)
+    }
+
+    pub(crate) fn restore_context(
+        desc: &ScheduleDescriptor,
+        boot_epoch: u64,
+        capacity: usize,
+        bytes: &[u8],
+        sequential: bool,
     ) -> Result<Self> {
         if bytes.len() > 1_048_576 {
             return Err(invalid("context checkpoint exceeds bound"));
@@ -429,7 +502,18 @@ impl Engine {
             _ => None,
         };
         if let Some(starts_ms) = range_starts_ms {
-            if reader.take(5)? != b"GFES\x02" {
+            let compact = sequential
+                && matches!(&desc.definition,
+                ScheduleDefinition::UtcRange { start, .. } if start.id != 0)
+                || sequential
+                    && matches!(
+                        &desc.definition,
+                        ScheduleDefinition::ConfigDailySlots {
+                            range_duration_ms: Some(_),
+                            ..
+                        }
+                    );
+            if reader.take(5)? != if compact { b"GFES\x06" } else { b"GFES\x02" } {
                 return Err(invalid("invalid Range checkpoint version"));
             }
             let mut restored = Self::new(desc, boot_epoch, capacity)?;
@@ -578,6 +662,31 @@ impl Engine {
             let count = usize::from(reader.u16()?);
             if count > capacity {
                 return Err(invalid("Range checkpoint terminal capacity"));
+            }
+            if compact {
+                let mut days = BTreeMap::new();
+                let mut previous = 0;
+                for _ in 0..count {
+                    let key = reader.u64()?;
+                    let day = reader.u64()?;
+                    if key <= previous
+                        || day > 2_932_896
+                        || if restored.keyed_range {
+                            !restored.slots.iter().any(|(k, _)| *k == key)
+                        } else {
+                            key != 1
+                        }
+                    {
+                        return Err(invalid("invalid Range checkpoint watermark"));
+                    }
+                    days.insert(key, day);
+                    previous = key;
+                }
+                if reader.at != bytes.len() {
+                    return Err(invalid("trailing Range checkpoint bytes"));
+                }
+                restored.consumed_days = Some(days);
+                return Ok(restored);
             }
             let mut keys = Vec::with_capacity(count);
             for _ in 0..count {
@@ -964,6 +1073,7 @@ impl Engine {
                 None
             },
             range_clock_revision: None,
+            consumed_days: None,
             range_calendar_revision: None,
             civil_evidence: None,
             weekday_mask: match &desc.definition {
@@ -1578,6 +1688,37 @@ impl Engine {
                     duration_ms: duration,
                 });
             }
+        }
+        if let Some(view) = self.live_range() {
+            let mut staged = self.clone();
+            let consumed = plans
+                .iter()
+                .filter(|fact| {
+                    let (day, key) = day_and_key(&fact.occurrence_key);
+                    view.consumed(day, key)
+                        || view
+                            .occurrence
+                            .is_some_and(|a| a.occurrence_key == fact.occurrence_key)
+                })
+                .map(|fact| fact.occurrence_key.clone())
+                .collect();
+            staged.range.as_mut().unwrap().project_terminals(consumed);
+            let (mut staged, decision) =
+                staged.range_plans(site, duration, clock, when, cancel, retime, plans)?;
+            let range = staged.range.as_mut().unwrap();
+            let days = staged.consumed_days.as_mut().unwrap();
+            for id in range.terminal_keys() {
+                let (day, key) = day_and_key(id);
+                if !staged.keyed_range || staged.slots.iter().any(|(k, _)| *k == key) {
+                    let last = days.entry(key).or_insert(day);
+                    *last = (*last).max(day);
+                }
+            }
+            if days.len() > self.capacity {
+                return Err(invalid("Range checkpoint terminal capacity"));
+            }
+            range.project_terminals(Vec::new());
+            return Ok((staged, decision));
         }
         self.range_plans(site, duration, clock, when, cancel, retime, plans)
     }
@@ -2315,6 +2456,9 @@ impl Engine {
                 updated.sort_by_key(|(key, _)| *key);
                 self.slots = updated;
                 self.added_at_wall.retain(|key, _| keys.contains(key));
+                if let Some(days) = &mut self.consumed_days {
+                    days.retain(|key, _| keys.contains(key));
+                }
             }
             _ => return Err(invalid("setting type does not match schedule")),
         }

@@ -247,7 +247,12 @@ impl ContextRuntime {
         descriptors: &[PulseDescriptor],
         fingerprint: u64,
     ) -> Result<Vec<u8>> {
-        let mut out = b"GFCX\x04\x00".to_vec();
+        let mut out = if self.sequential_operator {
+            b"GFCX\x05\x00"
+        } else {
+            b"GFCX\x04\x00"
+        }
+        .to_vec();
         append(&mut out, &fingerprint.to_le_bytes())?;
         blob(&mut out, &bindings(&self.bindings)?)?;
         append(
@@ -258,9 +263,14 @@ impl ContextRuntime {
             write_calendar(&mut out, snapshot)?;
         }
         append(&mut out, &self.settings_revision.to_le_bytes())?;
-        append(&mut out, &(self.event_ids.len() as u16).to_le_bytes())?;
-        for event in &self.event_ids {
-            text(&mut out, event)?;
+        if self.sequential_operator {
+            // Exactly one event per revision; no strings or lossy ID eviction.
+            append(&mut out, b"OPSEQ\x01")?;
+        } else {
+            append(&mut out, &(self.event_ids.len() as u16).to_le_bytes())?;
+            for event in &self.event_ids {
+                text(&mut out, event)?;
+            }
         }
         append(&mut out, &(self.configs.len() as u16).to_le_bytes())?;
         for config in &self.configs {
@@ -315,13 +325,22 @@ impl ContextRuntime {
             return Err(invalid("corrupt context checkpoint"));
         }
         let mut reader = Reader::new(payload);
-        if reader.take(4)? != b"GFCX" || reader.u16()? != 4 || reader.u64()? != fingerprint {
+        let magic = reader.take(4)?;
+        let version = reader.u16()?;
+        if magic != b"GFCX"
+            || !(version == 4 || version == 5 && self.sequential_operator)
+            || reader.u64()? != fingerprint
+        {
             return Err(invalid("context checkpoint Program identity mismatch"));
         }
         if read_blob(&mut reader)? != bindings(&self.bindings)? {
             return Err(invalid("context checkpoint provider identity mismatch"));
         }
         let mut restored = self.clone();
+        if self.sequential_operator && self.restored_once {
+            return Err(invalid("sequential checkpoint already restored"));
+        }
+        restored.restored_once = true;
         let count = usize::from(reader.u16()?);
         if count > self.capacity.min(MAX_CALENDAR_REVISIONS) {
             return Err(invalid("checkpoint calendar revision capacity"));
@@ -347,20 +366,35 @@ impl ContextRuntime {
             restored.remember_calendar(&snapshot)?;
         }
         restored.settings_revision = reader.u64()?;
-        let count = usize::from(reader.u16()?);
-        if count > self.capacity || restored.settings_revision > 9_007_199_254_740_991 {
+        if restored.settings_revision > MAX_EXACT {
             return Err(invalid("context checkpoint settings bound"));
         }
         restored.event_ids.clear();
-        for _ in 0..count {
-            let event = reader.string()?;
-            if !bounded(&event) || !restored.event_ids.insert(event) {
-                return Err(invalid("invalid checkpoint event identity"));
+        if version == 5 {
+            if reader.take(6)? != b"OPSEQ\x01" {
+                return Err(invalid("invalid sequential checkpoint"));
+            }
+        } else {
+            let count = usize::from(reader.u16()?);
+            if count > self.capacity || restored.settings_revision != count as u64 {
+                return Err(invalid("checkpoint config revision/count mismatch"));
+            }
+            for _ in 0..count {
+                let event = reader.string()?;
+                if !bounded(&event) || !restored.event_ids.insert(event) {
+                    return Err(invalid("invalid checkpoint event identity"));
+                }
+            }
+            if self.sequential_operator {
+                if !(0..count).all(|n| restored.event_ids.contains(&format!("operator-{n}"))) {
+                    return Err(invalid(
+                        "checkpoint is not a complete sequential operator history",
+                    ));
+                }
+                restored.event_ids.clear();
             }
         }
-        if restored.settings_revision != restored.event_ids.len() as u64
-            || usize::from(reader.u16()?) != restored.configs.len()
-        {
+        if usize::from(reader.u16()?) != restored.configs.len() {
             return Err(invalid("checkpoint config revision/count mismatch"));
         }
         for config in &mut restored.configs {
@@ -412,6 +446,13 @@ impl ContextRuntime {
                 }
                 _ => return Err(invalid("invalid checkpoint config Result tag")),
             };
+            if self.sequential_operator
+                && (config.current.is_err()
+                    || config.application_position == Some(0)
+                    || !config.descriptor.operator_editable && config.emission_revision != 0)
+            {
+                return Err(invalid("invalid sequential operator provenance"));
+            }
             if config.emission_revision == 0 {
                 let expected_next_key = match &config.descriptor.initial {
                     ConfigValue::Slots(slots) => slots.len() as u64 + 1,
@@ -459,12 +500,19 @@ impl ContextRuntime {
             }
             let bytes = read_blob(&mut reader)?;
             restored.engines[index] = match descriptor {
-                PulseDescriptor::Context(d) => Some(crate::context_schedule::Engine::restore(
-                    d,
-                    self.boot_epoch,
-                    self.capacity,
-                    &bytes,
-                )?),
+                PulseDescriptor::Context(d) => {
+                    let mut engine = crate::context_schedule::Engine::restore_context(
+                        d,
+                        self.boot_epoch,
+                        self.capacity,
+                        &bytes,
+                        version == 5,
+                    )?;
+                    if self.sequential_operator && version == 4 {
+                        engine.enable_sequential_range();
+                    }
+                    Some(engine)
+                }
                 _ if bytes.is_empty() => None,
                 _ => return Err(invalid("unexpected checkpoint engine state")),
             };
