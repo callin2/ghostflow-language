@@ -372,6 +372,8 @@ El compilador no convierte automáticamente la notación de la derecha ni la eje
 
 La comparación inicial A/B/C consideró una notación jerárquica en YAML, una notación al estilo CoffeeScript (indentación y `not/and/or`) y una notación al estilo Cypher (`MATCH/WHERE/WITH/NEXT/EMIT`). Son historia del diseño, no alias permitidos de la sintaxis de control seleccionada. Las notaciones individuales que aparecen en la tabla no significan que puedan mezclarse las estructuras de bloques y los operadores de esas alternativas iniciales.
 
+**Destino de ejecución.** Una línea independiente `<!-- ghostflow:gfb30 -->` selecciona el [destino unificado](../../contracts/runtime-profile.json) para todo el documento. La versión de GFB1 es 30; la fuente sigue usando `control` en Markdown. Sin directiva, las funciones eligen el formato. Para evitar perder funciones necesarias, se rechazan números desconocidos, directivas duplicadas y combinaciones incompatibles. El host comprueba la semántica, la ABI, el formato y las funciones requeridas independientemente de la identidad de compilación.
+
 ## 1.7 Límites entre capítulos para las reglas de la fuente
 
 Este capítulo define la extracción del documento canónico, el vocabulario, los espacios de nombres y la estructura raíz del programa. La sintaxis detallada de cada función pertenece a otro capítulo de esta referencia:

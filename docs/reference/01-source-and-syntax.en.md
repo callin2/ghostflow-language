@@ -365,6 +365,8 @@ The compiler does not automatically convert the right-hand notation, and it does
 
 The initial A/B/C comparison considered a YAML hierarchical notation, a CoffeeScript-style notation (indentation and `not/and/or`), and a Cypher-style notation (`MATCH/WHERE/WITH/NEXT/EMIT`). These are design history, not permitted aliases of the selected control syntax. The individual notations listed in the table do not mean that the block structures and operators of those initial alternatives can be mixed in.
 
+**Execution target.** A standalone `<!-- ghostflow:gfb30 -->` line selects the [unified target](../../contracts/runtime-profile.json) for the entire control document. Its GFB1 version is 30; the source remains literate `control`. Without a directive, features select the format. Unknown numeric targets, duplicate directives and unsupported feature combinations are errors: silently selecting another format could discard a required runtime facility. The host must check execution semantics, ABI, format and required features independently of build identity.
+
 ## 1.7 Chapter boundaries for source rules
 
 This chapter defines canonical document extraction, vocabulary, namespaces, and the root program structure. The detailed syntax of each feature belongs to another chapter of this reference:

@@ -1,6 +1,7 @@
 // Scenario transport for the existing Rust/WASM sensor conditioner and framed VM.
 import fs from 'node:fs';
-import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
+import { ControlRuntime, contextManifest, selectControlRuntimeEntry } from '../runtimes/wasm/control-runtime.mjs';
+import { UNIFIED_FORMAT } from './runtime-features.mjs';
 import { loadVerifiedArtifact, validateScenario } from './ghostsim.mjs';
 import { SoftwareInputProducer } from './software-input-producer.mjs';
 
@@ -17,7 +18,9 @@ const hasDaily = manifest.schedules?.some(schedule => ['daily', 'daily-slots'].i
 const hasContext = manifest.format === 'GhostFlow/control-v10';
 const hasObjective = (manifest.objectives?.length ?? 0) > 0;
 try {
-  const instantiate = certified || hasAfterEvent || hasSolar || hasDaily || hasContext || hasObjective ? ControlRuntime.instantiate : ControlRuntime.instantiateFramed;
+  const legacy = manifest.format === UNIFIED_FORMAT ? selectControlRuntimeEntry(manifest) === 'legacy'
+    : certified || hasAfterEvent || hasSolar || hasDaily || hasContext || hasObjective;
+  const instantiate = legacy ? ControlRuntime.instantiate : ControlRuntime.instantiateFramed;
   runtime = await instantiate.call(ControlRuntime, wasm, {
     bytes: artifactBytes, manifest, sourceDocument: map.sourceDocument,
     ...(map.sourceClosure === undefined ? {} : { sourceClosure: map.sourceClosure }),
@@ -132,7 +135,7 @@ try {
         }));
         if (plantState !== null) plantState.appliedPercent = virtualActuators[scenario.plant.actuator].applied;
         console.log(JSON.stringify({ scanId: outcome.frame?.scanId ?? scanId, logicalTimeMs: action.atMs, trace: outcome.vm,
-          ...(['GhostFlow/control-v10', 'GhostFlow/control-v15', 'GhostFlow/control-v18'].includes(manifest.format) ? { settingsState: runtime.contextSnapshot().state } : {}),
+          ...(contextManifest(manifest) && manifest.configs.length ? { settingsState: runtime.contextSnapshot().state } : {}),
           ...(scenario.actuatorBindings === undefined ? {} : { virtualActuators }), ...(plant === undefined ? {} : { plant }) }));
         scanId += 1;
         produced.commit();

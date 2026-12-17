@@ -11,7 +11,7 @@ import { physicalManifestInputs, validateLifecycleManifest } from './lifecycle-c
 import { reportWarnings } from './diagnostic-output.mjs';
 import { validateLegacyAdmission } from './legacy-admission.mjs';
 import { validateOutputObservationsManifest } from './output-observation-contract.mjs';
-import { validateRequiredRuntimeFeatures } from './runtime-features.mjs';
+import { FEATURES, requireUnifiedProfile, validateRequiredRuntimeFeatures } from './runtime-features.mjs';
 import { validateClockPolicy, validateSolarFallback } from '../runtimes/wasm/solar-schedule.mjs';
 
 const UTF8 = new TextEncoder();
@@ -383,7 +383,8 @@ function validateGfb1(bytes) {
     fail('invalid-bytecode-format', 'bytecode is not GFB1');
   }
   const version = bytes[4] | (bytes[5] << 8);
-  if (![1, 2, 3, 4, 11, 16, 18, 19, 20, 21, 22, 26, 27, 28, 29].includes(version)) fail('unsupported-bytecode-version', 'unsupported GFB format version');
+  if (![1, 2, 3, 4, 11, 16, 18, 19, 20, 21, 22, 26, 27, 28, 29, 30].includes(version)) fail('unsupported-bytecode-version', 'unsupported GFB format version');
+  if (version === 30 && (bytes.length < 7 || bytes[6] & (FEATURES.continuousTrue | FEATURES.pid))) fail('unsupported-bytecode-version','certified interval and PID require a qualified host');
   if (version === 22) {
     if (bytes.byteLength < 16) fail('invalid-bytecode-format', 'truncated GFB22 lifecycle envelope');
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -427,12 +428,12 @@ function validateGfbLifecycle(bytes, lifecycle) {
 }
 
 function validateLiveRange(manifest, version, runtimeAbi) {
-  const slots = version === '20';
+  const slots = version === '20' || version === '30' && manifest.schedules?.[0]?.kind === 'daily-slots';
   const schedule = manifest.schedules?.[0];
   const policy = schedule?.policy;
   const basis = policy?.basis;
-  if (!['19', '20'].includes(version) || manifest.format !== `GhostFlow/control-v${version}`
-    || runtimeAbi !== 'GhostFlow/context-scan-abi-v5') {
+  if (version !== '30' && (!['19', '20'].includes(version) || manifest.format !== `GhostFlow/control-v${version}`
+    || runtimeAbi !== 'GhostFlow/context-scan-abi-v5')) {
     fail('unsupported-runtime-abi', 'live Range requires matching GFB19/20, manifest and context-scan-abi-v5');
   }
   if (!Array.isArray(manifest.schedules) || manifest.schedules.length !== 1
@@ -467,7 +468,20 @@ function validateLiveRange(manifest, version, runtimeAbi) {
   }
 }
 
-function validateConfigStreamPackageProfile(manifest, version, runtimeAbi) {
+function validateConfigStreamPackageProfile(manifest, version, identity) {
+  const { runtimeAbi } = identity;
+  if (version==='30' || manifest.format==='GhostFlow/control-v30' || runtimeAbi.startsWith('GhostFlow/unified-')) {
+    const policy = manifest.rollingOutput;
+    try { requireUnifiedProfile({ ...identity, manifest, version: Number(version) }); }
+    catch (error) { fail('unsupported-runtime-abi', error.message); }
+    if (policy && (policy.stage!=='applied' || policy.output!=='all_outputs' || !(policy.reserveMs>0
+        && policy.reserveMs<=policy.limitMs && policy.limitMs<=policy.windowMs))) fail('manifest-mismatch','invalid group budget');
+    const ranges = manifest.schedules?.filter(s=>s.policy?.basis?.kind==='range') ?? [];
+    if (ranges.length) validateLiveRange({...manifest,schedules:ranges}, version, runtimeAbi);
+    if (!manifest.configs?.length && !manifest.schedules?.length && !manifest.weekdayConditions?.length && !policy
+        && !manifest.signals?.some(s=>s.kind !== 'window')) return;
+    return validatePeriodicFields(manifest);
+  }
   if (['19', '20'].includes(version) || ['GhostFlow/control-v19', 'GhostFlow/control-v20'].includes(manifest.format)) {
     return validateLiveRange(manifest, version, runtimeAbi);
   }
@@ -588,13 +602,20 @@ function validateConfigStreamPackageProfile(manifest, version, runtimeAbi) {
     fail('unsupported-runtime-abi', 'GFB11, control-v10 and context-scan-abi-v5 must be selected together');
   }
   if (!stream) return;
+  validatePeriodicFields(manifest);
+}
+
+function validatePeriodicFields(manifest) {
   if (!Array.isArray(manifest.configs) || !Array.isArray(manifest.schedules)
-    || (!manifest.configs.length && !manifest.schedules.length)
-    || manifest.schedules.some(schedule => schedule?.kind !== 'periodic')
+    || (!manifest.configs.length && !manifest.schedules.length && !(manifest.format==='GhostFlow/control-v30' && manifest.weekdayConditions?.length))
+    || manifest.schedules.some(schedule => schedule?.kind !== 'periodic' && !(manifest.format === 'GhostFlow/control-v30' &&
+      (schedule.policy?.basis?.kind === 'range' || schedule.kind === 'at' && schedule.policy?.when === 'true'
+        || ['daily','daily-slots'].includes(schedule.kind) && schedule.policy?.basis==='pulse' && !schedule.selectedConfig && !schedule.day?.calendar && schedule.policy.when==='true'
+        || schedule.kind === 'solar' && !schedule.day || schedule.kind === 'daily' && ['window','run'].includes(schedule.policy?.basis?.kind))))
     || ['signals','naturalConditions','providers','calendars','objectives','adaptSettings']
       .some(field => manifest[field] !== undefined && (!Array.isArray(manifest[field]) || manifest[field].length))
     || manifest.accounting !== undefined) {
-    fail('unsupported-bytecode-version', 'signed GFB11 profile supports scalar configs and Periodic schedules only');
+    fail('unsupported-bytecode-version', 'signed GFB11/GFB30 profile supports scalar configs and Periodic schedules only');
   }
 }
 
@@ -673,8 +694,8 @@ export async function buildPortablePackage(compilation, identityValue, { signers
   requiredRuntimeFeatures(compilation.manifest);
   const lifecycle = validateLifecycleManifest(compilation.manifest);
   validateLegacyAdmission(compilation);
-  if ((bytecodeVersion === '22') !== (lifecycle !== null)) fail('manifest-mismatch', 'GFB22 bytecode requires matching lifecycle metadata');
-  if (lifecycle) validateGfbLifecycle(gfbBytes, compilation.manifest.lifecycle);
+  if (bytecodeVersion !== '30' && (bytecodeVersion === '22') !== (lifecycle !== null)) fail('manifest-mismatch', 'GFB22 bytecode requires matching lifecycle metadata');
+  if (bytecodeVersion === '22') validateGfbLifecycle(gfbBytes, compilation.manifest.lifecycle);
   if (compilation.manifest.bytecodeSha256 !== bytecodeSha256) fail('digest-mismatch', 'manifest bytecodeSha256 does not match GFB1');
   const manifestBytes = canonicalBytes(compilation.manifest, 'manifest');
   const map = sourceMapEnvelope(compilation);
@@ -685,7 +706,7 @@ export async function buildPortablePackage(compilation, identityValue, { signers
 
   const identity = normalizeIdentity(identityValue);
   validateOutputObservationPackageProfile(compilation.manifest, profileVersion, identity.runtimeAbi);
-  validateConfigStreamPackageProfile(compilation.manifest, profileVersion, identity.runtimeAbi);
+  validateConfigStreamPackageProfile(compilation.manifest, profileVersion, identity);
   if (typeof verifyCompilation !== 'function') {
     fail('compiler-replay-required', 'portable package signing requires a fresh compileSource replay');
   }
@@ -843,7 +864,7 @@ function validateEmbeddedArtifacts(payload) {
 
   exactObject(payload.bytecode, ['format', 'version', 'sha256', 'contentBase64'], 'payload.bytecode');
   if (payload.bytecode.format !== 'GFB1') fail('invalid-bytecode-format', 'payload bytecode format must be GFB1');
-  if (!['1', '2', '3', '4', '11', '16', '18', '19', '20', '21', '22', '26', '27', '28', '29'].includes(payload.bytecode.version)) fail('unsupported-bytecode-version', 'unsupported payload bytecode version');
+  if (!['1', '2', '3', '4', '11', '16', '18', '19', '20', '21', '22', '26', '27', '28', '29','30'].includes(payload.bytecode.version)) fail('unsupported-bytecode-version', 'unsupported payload bytecode version');
   digestValue(payload.bytecode.sha256, 'payload.bytecode.sha256');
 
   exactObject(payload.manifest, ['format', 'sha256', 'contentBase64'], 'payload.manifest');
@@ -879,7 +900,10 @@ export async function verifyPortablePackage(packageValue, options = {}) {
     options.trustedKeys,
     options.revokedKeyIds,
   );
-  if (identity.compilerRevision !== expectedString(options.expectedCompilerRevision, 'expectedCompilerRevision')) {
+  // Authenticated unified artifacts carry their execution requirements. Older
+  // profiles still need the release-specific interpreter selected by the host.
+  if (packageValue.payload.manifest.format !== 'GhostFlow/control-v30'
+      && identity.compilerRevision !== expectedString(options.expectedCompilerRevision, 'expectedCompilerRevision')) {
     fail('compiler-revision-mismatch', 'package compiler revision does not match the selected compiler release');
   }
   if (!supportedSet(options.supportedRuntimeSemantics, 'supportedRuntimeSemantics').has(identity.runtimeSemantics)) {
@@ -919,12 +943,12 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   const profileVersion = baseGfbVersion(artifacts.bytecode);
   const lifecycle = validateLifecycleManifest(manifest);
   validateLegacyAdmission({ bytes: artifacts.bytecode, manifest, sourceDocument: sourceText });
-  if ((bytecodeVersion === '22') !== (lifecycle !== null)) fail('manifest-mismatch', 'GFB22 bytecode requires matching lifecycle metadata');
-  if (lifecycle) validateGfbLifecycle(artifacts.bytecode, manifest.lifecycle);
+  if (bytecodeVersion !== '30' && (bytecodeVersion === '22') !== (lifecycle !== null)) fail('manifest-mismatch', 'GFB22 bytecode requires matching lifecycle metadata');
+  if (bytecodeVersion === '22') validateGfbLifecycle(artifacts.bytecode, manifest.lifecycle);
   const civilManifest = profileVersion === '21';
   const liveRange = ['19', '20'].includes(profileVersion);
   const calendarManifest = profileVersion === '18';
-  const weekdayManifest = profileVersion === '26';
+  const weekdayManifest = profileVersion === '26' || profileVersion === '30' && Object.hasOwn(manifest,'weekdayConditions');
   const manifestKeys = ['format', 'name', 'inputs', 'outputs', 'sensors', 'schedules', 'timers', 'signals', 'configs', 'bytecodeSha256'];
   if (Object.hasOwn(manifest, 'sensorInstances')) {
     manifestKeys.push('sensorInstances');
@@ -933,14 +957,14 @@ export async function verifyPortablePackage(packageValue, options = {}) {
     // source lowering below; a signature cannot substitute instance provenance.
   }
   if (weekdayManifest) manifestKeys.push('weekdayConditions');
-  if (profileVersion === '29') manifestKeys.push('rollingOutput');
+  if (profileVersion === '29' || profileVersion === '30' && manifest.rollingOutput) manifestKeys.push('rollingOutput');
   if (civilManifest || weekdayManifest || calendarManifest) {
     for (const key of ['providers', 'calendars', 'naturalConditions', 'calendarConditions', 'accounting', 'resources', 'objectives', 'adaptSettings']) {
       if (Object.hasOwn(manifest, key)) manifestKeys.push(key);
     }
   }
   if (Object.hasOwn(manifest, 'lifecycle')) manifestKeys.push('lifecycle');
-  if (manifest.format === 'GhostFlow/control-v22') manifestKeys.push('outputObservations');
+  if (manifest.format === 'GhostFlow/control-v22' || profileVersion === '30' && manifest.outputObservations) manifestKeys.push('outputObservations');
   if (Object.hasOwn(manifest, 'legacyAdmission')) manifestKeys.push('legacyAdmission');
   if (Object.hasOwn(manifest, 'requiredRuntimeFeatures')) manifestKeys.push('requiredRuntimeFeatures');
   if (Object.hasOwn(manifest, 'monitoring')) manifestKeys.push('monitoring');
@@ -955,7 +979,7 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   if (manifest.format !== packageValue.payload.manifest.format) fail('manifest-mismatch', 'manifest format does not match descriptor');
   if (profileVersion === '4' && !['GhostFlow/control-v4', 'GhostFlow/control-v22'].includes(manifest.format)) fail('manifest-mismatch', 'GFB format 4 requires a control-v4 or control-v22 manifest');
   if (profileVersion === '11' && manifest.format !== 'GhostFlow/control-v10') fail('manifest-mismatch', 'GFB format 11 requires a control-v10 manifest');
-  validateConfigStreamPackageProfile(manifest, profileVersion, identity.runtimeAbi);
+  validateConfigStreamPackageProfile(manifest, profileVersion, identity);
   validateOutputObservationPackageProfile(manifest, profileVersion, identity.runtimeAbi);
   ghostName(manifest.name, 'manifest.name');
   if (manifest.bytecodeSha256 !== bytecodeSha256) fail('manifest-mismatch', 'manifest bytecodeSha256 does not match GFB1');
@@ -1029,9 +1053,9 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   for (const [index, schedule] of manifest.schedules.entries()) {
     if (!isPlainObject(schedule)) fail('manifest-mismatch', `manifest.schedules[${index}] must be an object`);
     const name = ghostName(schedule.name, `manifest.schedules[${index}].name`);
-    if (!civilManifest && !liveRange && !['11', '16', '27', '28'].includes(profileVersion)) {
+    if (!civilManifest && !liveRange && !['11', '16', '27', '28','30'].includes(profileVersion)) {
       addGenerated(schedule.dueInput, `__gf_schedule_due_${name}`, `manifest.schedules[${index}].dueInput`);
-    } else if ((liveRange || ['11', '16', '27', '28'].includes(profileVersion)) && Object.hasOwn(schedule, 'dueInput')) {
+    } else if ((liveRange || ['11', '16', '27', '28','30'].includes(profileVersion)) && Object.hasOwn(schedule, 'dueInput')) {
       fail('manifest-mismatch', `manifest.schedules[${index}].dueInput cannot supply a runtime-owned due value`);
     }
   }
@@ -1041,17 +1065,17 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   }
   for (const [index, config] of manifest.configs.entries()) {
     if (!isPlainObject(config)) fail('manifest-mismatch', `manifest.configs[${index}] must be an object`);
-    if (profileVersion !== '20' || config.capacity === undefined) {
+    if (!['20','30'].includes(profileVersion) || config.capacity === undefined) {
       manifestCapabilityType(config.type, `manifest.configs[${index}].type`);
     }
     manifestCanonicalUnit(config, `manifest.configs[${index}]`);
     manifestDisplayUnit(config, `manifest.configs[${index}]`);
-    const stream = liveRange || ['11', '16'].includes(profileVersion);
+    const stream = liveRange || ['11', '16','30'].includes(profileVersion);
     if (stream && (!Number.isInteger(config.id) || config.id <= 0 || config.id > 0xffff_ffff)) fail('manifest-mismatch', `manifest.configs[${index}].id must be a positive u32`);
     manifestIntConfig(config, `manifest.configs[${index}]`, stream);
     manifestTimeConfig(config, `manifest.configs[${index}]`, stream);
   }
-  if ((liveRange || ['11', '16'].includes(profileVersion))
+  if ((liveRange || ['11', '16','30'].includes(profileVersion))
       && new Set(manifest.configs.map(config => config.id)).size !== manifest.configs.length) {
     fail('manifest-mismatch', 'context config IDs must be unique');
   }
@@ -1100,7 +1124,7 @@ export async function verifyPortablePackage(packageValue, options = {}) {
   } else try {
     const extraction = extractLiterate(sourceText, { filename: mappedDocument.filename });
     const guarded = Object.hasOwn(manifest,'legacyAdmission');
-    const replayedLiterateSource = guarded || profileVersion === '29';
+    const replayedLiterateSource = guarded || profileVersion === '29' || profileVersion === '30';
     const replay = replayedLiterateSource ? compileSourceSync(sourceText, replayOptions)
       : compileControl(extraction.code, { filename: mappedDocument.filename });
     if (canonicalJson(requiredRuntimeFeatures(replay.manifest)) !== canonicalJson(requiredFeatures)) {
@@ -1112,6 +1136,8 @@ export async function verifyPortablePackage(packageValue, options = {}) {
         throw new Error('output observation descriptors do not match canonical source lowering');
       }
     }
+    if (profileVersion === '30' && (!equalBytes(replay.bytes, artifacts.bytecode)
+      || canonicalJson(replay.manifest)!==canonicalJson(manifest))) throw new Error('GFB30 replay mismatch');
     if (profileVersion === '29' && (!equalBytes(replay.bytes, artifacts.bytecode)
       || canonicalJson(replay.manifest.rollingOutput) !== canonicalJson(manifest.rollingOutput))) {
       throw new Error('rolling output policy does not match canonical source lowering');

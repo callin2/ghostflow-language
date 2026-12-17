@@ -777,6 +777,7 @@ fn module(descriptor: PulseDescriptor, natural: bool) -> Module {
         inputs.push(field("rhs", Value::Int(1)));
     }
     Module {
+        budget: None,
         resource_policy: None,
         continuous_resource: None,
         lifecycle: None,
@@ -1530,6 +1531,8 @@ fn rejected_vm_scan_rolls_back_live_event_then_durable_restore_keeps_accepted_ph
     let accepted = runtime.tick_with_context(clock(1, 1, 100), &facts).unwrap();
     assert_eq!(accepted.requested_intents["allowed"], Value::Bool(false));
     let state = runtime.context_state_json().unwrap();
+    let fingerprint = runtime.context_program_fingerprint().unwrap();
+    assert!(state.contains(&format!("\"programFingerprint\":\"{fingerprint:016x}\"")));
     assert!(state.contains("\"settingsRevision\":1"));
     assert!(state.contains("\"emissionRevision\":1"));
     assert!(!state.contains("\"sourceRevision\":1"));

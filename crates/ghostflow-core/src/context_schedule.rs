@@ -1359,6 +1359,35 @@ impl Engine {
                 when,
                 &mut decision,
             )?,
+            ScheduleDefinition::CivilPulse {
+                starts,
+                weekday_mask,
+                dst_repeated,
+                ..
+            } => {
+                staged.civil(desc.site, facts, &observed, when, &mut decision, &|row| {
+                    if row.fold > 2
+                        || !fold_allowed(row.fold, *dst_repeated)
+                        || !starts.iter().any(|&(key, ms)| {
+                            u64::from(key) == row.slot_key
+                                && ms / 60_000 == u64::from(row.minute_of_day)
+                        })
+                    {
+                        return Err(invalid("civil pulse occurrence mismatch"));
+                    }
+                    let eligible = *weekday_mask == 0
+                        || *weekday_mask & (1 << (i64::from(row.source_day) + 4).rem_euclid(7))
+                            != 0;
+                    Ok(Some(format!(
+                        "{}{}:{}:{}:{}",
+                        if eligible { "" } else { "!" },
+                        desc.site,
+                        row.source_day,
+                        row.slot_key,
+                        row.fold
+                    )))
+                })?;
+            }
             ScheduleDefinition::Cron {
                 fields,
                 dst_repeated,
@@ -1366,7 +1395,7 @@ impl Engine {
             } => {
                 let cron =
                     CronFields::from_values(fields).map_err(|_| invalid("invalid Cron fields"))?;
-                staged.civil(desc.site, facts, &observed, when, &mut decision, |row| {
+                staged.civil(desc.site, facts, &observed, when, &mut decision, &|row| {
                     cron.validate_source(
                         CivilSlot {
                             source_day: row.source_day,
@@ -1397,7 +1426,7 @@ impl Engine {
                 dst_repeated,
                 ..
             } => {
-                staged.civil(desc.site, facts, &observed, when, &mut decision, |row| {
+                staged.civil(desc.site, facts, &observed, when, &mut decision, &|row| {
                     if row.minute_of_day != (*at_ms / 60_000) as u16
                         || !fold_allowed(row.fold, *dst_repeated)
                         || row.slot_key != 0
@@ -1439,7 +1468,7 @@ impl Engine {
             } => {
                 let selected_slots = staged.slots.clone();
                 let added_at_wall = staged.added_at_wall.clone();
-                staged.civil(desc.site, facts, &observed, when, &mut decision, |row| {
+                staged.civil(desc.site, facts, &observed, when, &mut decision, &|row| {
                     if row.fold > 2
                         || !fold_allowed(row.fold, *dst_repeated)
                         || row.minute_of_day >= 1440
@@ -2590,6 +2619,10 @@ impl Engine {
         desc: &ScheduleDescriptor,
         clock: ClockSnapshot<'_>,
     ) -> Result<()> {
+        if matches!(desc.definition, ScheduleDefinition::CivilPulse { .. }) {
+            self.clock.poll(clock)?;
+            return Ok(());
+        }
         self.daily_paused = true;
         let observed = self.clock.poll(clock)?;
         self.utc_daily(
@@ -2969,18 +3002,17 @@ impl Engine {
         Ok(())
     }
 
-    fn civil<F>(
+    // Share the crossing, rollback and terminal logic across all civil sources.
+    #[inline(never)]
+    fn civil(
         &mut self,
         site: u32,
         facts: &ScheduleEvidence,
         clock: &crate::schedule_clock::ClockObservation<'_>,
         when: bool,
         out: &mut Decision,
-        classify: F,
-    ) -> Result<()>
-    where
-        F: Fn(&crate::context_vm::Occurrence) -> Result<Option<String>>,
-    {
+        classify: &dyn Fn(&crate::context_vm::Occurrence) -> Result<Option<String>>,
+    ) -> Result<()> {
         let classified = facts
             .rows
             .iter()

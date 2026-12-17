@@ -6,6 +6,7 @@
  * load modules, or execute user supplied code.
  */
 import { lowerCoreModule, emitGfb, CompileError } from './gfb1.mjs';
+import { UNIFIED_FORMAT } from './runtime-features.mjs';
 import { buildSourceTrace, moduleFingerprint } from './source-trace.mjs';
 import { checkedAdjacentConstraints } from './constraint-proof.mjs';
 import { QUANTITY_TYPES, canonicalUnitFor, isQuantityType, quantityLiteral, quantitySuffixAt } from './quantities.mjs';
@@ -1666,7 +1667,8 @@ class Lowerer {
     this.standalone = !!ast.standalone;
     this.hasSolarSchedule = ast.body.some(item => item.kind === 'schedule' && item.scheduleType === 'Solar');
   }
-  lower({ emitBytecode = true, accountingExecution = false, continuousExecution = false } = {}) {
+  lower({ emitBytecode = true, accountingExecution = false, continuousExecution = false, unified = false } = {}) {
+    this.unified = unified;
     if (this.ast.body.some(item => item.kind === 'continuous-policy')) {
       const unsupported = this.ast.body.find(item => ['objective', 'adapt', 'degraded', 'adapt-setting', 'shared-constraints', 'account', 'account-constraints', 'schedule', 'provider', 'calendar', 'timer', 'signal', 'config'].includes(item.kind));
       if (unsupported) error(unsupported.loc, 'continuous resource arbitration requires the scalar snapshot profile; objective/PID and other profile composition require explicit integration');
@@ -1712,14 +1714,14 @@ class Lowerer {
       ? 'true'
       : ['all', ...this.manifest.outputs.map(output => ['has', 'actuator', output.name, gfbType(semanticType(output.type))])];
     const schedules = this.manifest.schedules;
-    const ordinarySolarContext = emitBytecode && schedules.length > 0
+    const ordinarySolarContext = unified || emitBytecode && schedules.length > 0
       && schedules.every(schedule => schedule.kind === 'solar' && !schedule.day
         && (schedules.length === 1 || schedule.policy.clock === 'trusted_only' && schedule.policy.fallback === 'skip'))
       && !this.manifest.signals.length
       && !this.windows.length && !this.trueFors.length && !this.adaptPolicy
       && !this.objectives.size && !this.providers.size && !this.calendars.size
       && !this.resources.size && !this.naturalConditions.length && !this.accountingResults.length;
-    const solarForms = this.solarForms(ordinarySolarContext);
+    const solarForms = unified ? [] : this.solarForms(ordinarySolarContext);
     const contextForms = emitBytecode ? this.contextForms(ordinarySolarContext) : [];
     if (contextForms.some(form => form[0] === 'holiday-daily-pulse') && solarForms.length) {
       error(this.ast.loc, 'Holiday Daily cannot mix with legacy Solar or non-calendar Daily/DailySlots execution');
@@ -1761,7 +1763,7 @@ class Lowerer {
     else if (solarForms.some(form => form[0] === 'daily-pulse')) this.manifest.format = 'GhostFlow/control-v7';
     if (this.manifest.schedules.some(schedule => typeof schedule.policy?.clock === 'object'
       || typeof schedule.policy?.fallback === 'object')) this.manifest.format = 'GhostFlow/control-v12';
-    if (contextForms.some(form => ['at-pulse', 'at-window'].includes(form[0]))) {
+    if (!unified && contextForms.some(form => ['at-pulse', 'at-window'].includes(form[0]))) {
       const atForm = contextForms[0]?.[0];
       if (solarForms.length || contextForms.some(form => form[0] !== atForm)
         || ['configs','providers','calendars','naturalConditions','objectives','resources','adaptSettings','signals']
@@ -1783,7 +1785,7 @@ class Lowerer {
       }
       this.manifest.format = 'GhostFlow/control-v21';
     }
-    if (this.manifest.weekdayConditions?.length) {
+    if (!unified && this.manifest.weekdayConditions?.length) {
       const allowed = new Set(['config-stream', 'weekday-result', 'window', 'true-for']);
       if (solarForms.length || contextForms.some(form => !allowed.has(form[0]))
         || this.manifest.schedules.length || this.manifest.calendars?.length || this.manifest.providers?.length
@@ -1792,14 +1794,14 @@ class Lowerer {
       }
       this.manifest.format = 'GhostFlow/control-v26';
     }
-    if (contextForms.some(form => form[0] === 'daily-window' || form[0] === 'daily-run')) {
+    if (!unified && contextForms.some(form => form[0] === 'daily-window' || form[0] === 'daily-run')) {
       if (solarForms.length || contextForms.some(form => !['daily-window', 'daily-run'].includes(form[0]))
         || this.manifest.objectives?.length || this.manifest.resources?.length || this.manifest.accounting) {
         error(this.ast.loc, 'Daily Window and Run require a standalone UTC Daily profile');
       }
       this.manifest.format = 'GhostFlow/control-v28';
     }
-    if (this.manifest.schedules.some(schedule => schedule.kind === 'daily' && schedule.day?.kind === 'weekday' && schedule.policy.basis === 'pulse')) {
+    if (!unified && this.manifest.schedules.some(schedule => schedule.kind === 'daily' && schedule.day?.kind === 'weekday' && schedule.policy.basis === 'pulse')) {
       if (contextForms.length
         || this.manifest.schedules.some(schedule => schedule.kind !== 'daily' || schedule.policy.basis !== 'pulse')
         || ['configs','providers','calendars','naturalConditions','calendarConditions','objectives','resources','adaptSettings','signals']
@@ -1808,7 +1810,7 @@ class Lowerer {
       }
       this.manifest.format = 'GhostFlow/control-v27';
     }
-    if (this.manifest.schedules.some(schedule => schedule.kind !== 'daily' && schedule.day?.kind === 'weekday')) {
+    if (!unified && this.manifest.schedules.some(schedule => schedule.kind !== 'daily' && schedule.day?.kind === 'weekday')) {
       if (solarForms.length || contextForms.some(form => !['solar-weekday-pulse', 'tide-weekday-run'].includes(form[0]))
         || this.manifest.schedules.some(schedule => !['solar', 'tide'].includes(schedule.kind) || schedule.day?.kind !== 'weekday')
         || ['configs', 'calendars', 'naturalConditions', 'calendarConditions', 'objectives', 'resources', 'adaptSettings', 'signals']
@@ -1818,9 +1820,9 @@ class Lowerer {
       this.manifest.format = 'GhostFlow/control-v24';
     }
     if (this.outputObservations.size) {
-      if (!['GhostFlow/control-v1', 'GhostFlow/control-v4'].includes(this.manifest.format)
+      if (!unified && (!['GhostFlow/control-v1', 'GhostFlow/control-v4'].includes(this.manifest.format)
         || ['configs', 'schedules', 'providers', 'calendars', 'objectives', 'resources', 'adaptSettings']
-          .some(key => this.manifest[key]?.length) || this.manifest.accounting || this.adaptPolicy || this.trueFors.length) {
+          .some(key => this.manifest[key]?.length) || this.manifest.accounting || this.adaptPolicy || this.trueFors.length)) {
         error(this.ast.loc, 'output observations require the scalar/sensor control profile without context, settings, schedules or adaptation');
       }
       this.manifest.format = 'GhostFlow/control-v22';
@@ -1862,7 +1864,33 @@ class Lowerer {
     let bytes, explanationExpressions;
     try {
       if (new TextEncoder().encode(sexpr(module)).length > 1024 * 1024) throw new CompileError('source byte limit exceeded');
-      bytes = emitGfb(lowerCoreModule(canonicalModuleForm(module)), {
+      if (unified) {
+        const m = this.manifest;
+        if (m.strategies?.length || m.adaptPolicy || m.signals.some(s=>!['window','true-for','debounce','hold-last'].includes(s.kind))
+            || m.signals.length && (contextForms.length || accountingExecution || m.outputObservations || m.objectives?.length)
+            || m.objectives?.length && (m.outputObservations || accountingExecution)
+            || solarForms.length || this.accountingResults.length) {
+          throw new CompileError('unsupported GFB30 combination: incompatible runtime evidence');
+        }
+        if (accountingExecution) {
+          const binding = m.accounting.bindings[0], limit = m.accounting.constraints[0]?.limits[0];
+          const call = this.ast.body.find(item=>item.kind==='account').value;
+          const output = call.named.find(o=>o.name==='output')?.value;
+          if (m.accounting.bindings.length !== 1 || binding.operation !== 'on_time' || binding.evidenceBinding.stage !== 'applied'
+            || m.resources?.length !== 1 || m.resources[0].type !== 'BoolActuator' || m.accounting.constraints.length !== 1
+            || m.accounting.constraints[0].limits.length !== 1 || limit.onUnknown !== 'block' || output?.kind !== 'reference'
+            || output.name !== 'all_outputs' || !m.outputs.length || m.outputs.length>8 || m.outputs.some(o=>o.type!=='Bool' || o.name==='all_outputs')
+            || !(limit.reserveMs>0 && limit.reserveMs<=limit.boundMs && limit.boundMs<=limit.basis.durationMs)) {
+            throw new CompileError('GFB30 requires one durable applied all_outputs limit');
+          }
+          m.rollingOutput = {resource:binding.evidenceBinding.target,output:'all_outputs',stage:'applied',
+            windowMs:limit.basis.durationMs,limitMs:limit.boundMs,reserveMs:limit.reserveMs};
+          delete m.accounting; delete m.resources;
+        }
+        m.format = UNIFIED_FORMAT;
+      }
+      bytes = emitGfb(lowerCoreModule(canonicalModuleForm(module), { unified }), {
+        unified: unified ? this.manifest : null,
         onExpressions: strategies => { explanationExpressions = strategies.map(strategy => ({
           name: strategy.name, intents: strategy.intents.map(intent => ({
             name: intent.name, type: intent.type, expression: intent.expression,
@@ -3146,7 +3174,7 @@ class Lowerer {
         if (!sameType(cancel.type, BOOL)) error(options.cancel_when.loc, `${label} cancel_when must be Bool`);
         cancelWhen = cancel.sexpr;
       }
-      const slot = this.configStreams.length + (this.configStreams.length && this.hasSolarSchedule
+      const slot = this.configStreams.length + (this.unified || this.configStreams.length && this.hasSolarSchedule
         ? this.manifest.schedules.length
         : this.manifest.schedules.filter(schedule => ['at', 'solar', 'daily', 'daily-slots', 'periodic', 'cron'].includes(schedule.kind)).length);
       this.manifest.schedules.push({
@@ -3175,7 +3203,7 @@ class Lowerer {
     const policy = this.naturalSchedulePolicy(item, false);
     if (!this.hasClock) { this.addInput(`${RESERVED_PREFIX}now_ms`, NUMBER, item.loc); this.hasClock = true; }
     if (!this.gfbInputs.some(input => input[1] === `${RESERVED_PREFIX}time_epoch`)) this.addInput(`${RESERVED_PREFIX}time_epoch`, NUMBER, item.loc);
-    const slot = this.configStreams.length ? this.configStreams.length + this.manifest.schedules.length
+    const slot = this.unified || this.configStreams.length ? this.configStreams.length + this.manifest.schedules.length
       : this.manifest.schedules.filter(schedule => ['solar', 'daily'].includes(schedule.kind)).length;
     this.manifest.format = 'GhostFlow/control-v3';
     this.manifest.schedules.push({
@@ -4684,6 +4712,14 @@ class Lowerer {
       ...['ok','value','fault'].map(role => condition.projectionInputs[role])]);
     const weekdayForms = (this.manifest.weekdayConditions ?? []).map(condition => ['weekday-result', String(condition.site), `weekday_${condition.site}`,
       condition.timezone, String(condition.mask), ...['ok','value','fault'].map(role => condition.projectionInputs[role])]);
+    if (this.unified) {
+      // Expressions address schedules by declaration order after the setting records.
+      const forms = new Map([...scheduleForms,...this.solarForms(true)].map(form=>[form[2],form]));
+      scheduleForms.splice(0,scheduleForms.length,...this.manifest.schedules.map(s=>{
+        if (!forms.has(s.name)) error(this.ast.loc,'missing GFB30 schedule descriptor');
+        return forms.get(s.name);
+      }));
+    }
     return [...configForms, ...scheduleForms, ...naturalForms, ...accountingForms, ...calendarForms, ...weekdayForms];
   }
   windowForms() {
@@ -4961,7 +4997,7 @@ function checkResourcePolicy(ast) {
 }
 
 /** Compile control source to existing GFB1 bytes plus its host-only companion manifest. */
-export function compileControl(source, { filename = '<control>', emitBytecode = true, rawSnapshotInputs } = {}) {
+export function compileControl(source, { filename = '<control>', emitBytecode = true, rawSnapshotInputs, unified = false } = {}) {
   if (typeof filename !== 'string' || !filename) internal('filename must be a non-empty string');
   const ast = new ControlParser(source, filename).parse();
   if (rawSnapshotInputs !== undefined) {
@@ -4981,8 +5017,8 @@ export function compileControl(source, { filename = '<control>', emitBytecode = 
       ? 'resource policy execution requires bounded queue and resource runtime binding'
       : 'named constraints require resource binding and runtime enforcement');
   }
-  const lowered = new Lowerer(ast, filename).lower({ emitBytecode });
-  if (emitBytecode && lowered.manifest.lifecycle) {
+  const lowered = new Lowerer(ast, filename).lower({ emitBytecode, unified });
+  if (emitBytecode && !unified && lowered.manifest.lifecycle) {
     lowered.bytes = wrapLifecycleGfb(lowered.bytes, lowered.manifest.lifecycle);
     if (lowered.traceMetadata) {
       lowered.traceMetadata = { ...lowered.traceMetadata, moduleFingerprint: moduleFingerprint(lowered.bytes) };
@@ -4996,7 +5032,7 @@ export function compileControl(source, { filename = '<control>', emitBytecode = 
 }
 
 /** Compile the bounded accounting slice to one executable GFB11 control. */
-export function compileAccountingControl(source, { filename = '<control>' } = {}) {
+export function compileAccountingControl(source, { filename = '<control>', unified = false } = {}) {
   if (typeof filename !== 'string' || !filename) internal('filename must be a non-empty string');
   const ast = new ControlParser(source, filename).parse();
   if (ast.kind !== 'control' || !ast.body.some(item => item.kind === 'account' || item.kind === 'account-constraints')) {
@@ -5013,7 +5049,9 @@ export function compileAccountingControl(source, { filename = '<control>' } = {}
       error(ast.loc, 'mandatory rolling output requires one applied account with explicit output binding');
     }
   }
-  const lowered = new Lowerer(ast, filename).lower({ emitBytecode: true, accountingExecution: true });
+  if (unified && !explicitlyBound.length) error(ast.loc, 'GFB30 accounting requires explicit output binding');
+  const lowered = new Lowerer(ast, filename).lower({ emitBytecode: true, accountingExecution: true, unified });
+  if (unified) return lowered;
   if (!explicitlyBound.length) return lowered;
   const { manifest, bytes } = lowered;
   const account = manifest.accounting.bindings[0];
@@ -5087,8 +5125,8 @@ export function isExecutableRangeSchedule(item) {
 }
 
 /** Internal composition adapter. The public API accepts canonical documents. */
-export function compileComposedControl(ast, filename) {
-  return new Lowerer(ast, filename).lower();
+export function compileComposedControl(ast, filename, unified = false) {
+  return new Lowerer(ast, filename).lower({ unified });
 }
 
 /** Compile a standalone host policy to a checked, non-control artifact. */

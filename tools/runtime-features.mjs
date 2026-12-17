@@ -1,3 +1,18 @@
+import profile from '../contracts/runtime-profile.json' with { type: 'json' };
+
+export const UNIFIED_FORMAT = profile.manifestFormat;
+export const UNIFIED_VERSION = profile.bytecodeVersion;
+export const FEATURES = Object.freeze(profile.featureBits);
+
+export function requireUnifiedProfile({ runtimeSemantics, runtimeAbi, manifest, version }) {
+  if (runtimeSemantics !== profile.runtimeSemantics) throw new Error('unsupported GFB30 runtime semantics');
+  if (runtimeAbi !== (manifest.rollingOutput ? profile.budgetAbi : profile.runtimeAbi)) throw new Error('unsupported GFB30 runtime ABI');
+  if (manifest.format !== UNIFIED_FORMAT || version !== UNIFIED_VERSION) throw new Error('GFB30 manifest mismatch');
+  for (const feature of validateRequiredRuntimeFeatures(manifest)) {
+    if (!profile.runtimeFeatures.includes(feature)) throw new Error(`unsupported shared runtime feature ${feature}`);
+  }
+}
+
 export const PERCENT_RANGE_FEATURE = 'percent-range-v1';
 
 export function validateRequiredRuntimeFeatures(manifest) {

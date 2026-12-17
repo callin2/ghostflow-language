@@ -25,7 +25,7 @@ const typeKey = type => JSON.stringify(type, (key, value) => key === 'loc' ? und
 const simpleKinds = new Set(['input', 'output', 'parameter', 'state', 'let', 'next', 'connection', 'instance', 'connect', 'sensor', 'function', 'config', 'timer']);
 
 /** Verify the complete supplied closure, then compose ASTs without generating source. */
-export function compileComposition(source, filename, supplied) {
+export function compileComposition(source, filename, supplied, unified = false) {
   if (!Array.isArray(supplied) || supplied.length > 128) throw new Error('sourceClosure must be an array of at most 128 documents');
   const documents = new Map();
   let total = utf8ByteLength(source);
@@ -222,7 +222,7 @@ export function compileComposition(source, filename, supplied) {
   instantiate(root, '');
   const body = allBodies.flatMap(resolve => resolve());
   const ast = { ...root.ast, imports: [], body, sourceNodes, compositionChecks };
-  const result = compileComposedControl(ast, filename);
+  const result = compileComposedControl(ast, filename, unified);
   if (sensorBindings.size) {
     const publicSource = name => {
       const visited = new Set();

@@ -4,13 +4,14 @@ export const OUTPUT_OBSERVATION_ROLES = Object.freeze(['status', 'health', 'comp
 /** Validate the bounded scalar observation profile, including exact private names. */
 export function validateOutputObservationsManifest(manifest, bytecodeFormat) {
   const descriptors = manifest.outputObservations;
-  if (manifest.format !== OUTPUT_OBSERVATION_FORMAT) {
+  const unified = manifest.format === 'GhostFlow/control-v30' && bytecodeFormat === 30 && descriptors !== undefined;
+  if (!unified && manifest.format !== OUTPUT_OBSERVATION_FORMAT) {
     if (descriptors !== undefined) throw new Error('outputObservations requires control-v22');
     return [];
   }
-  if (![1, 2, 3, 4].includes(bytecodeFormat)) throw new Error('output observations require scalar GFB1..4');
+  if (!unified && ![1, 2, 3, 4].includes(bytecodeFormat)) throw new Error('output observations require scalar GFB1..4');
   if (!Array.isArray(descriptors) || descriptors.length === 0 || descriptors.length > 32) throw new Error('outputObservations must contain 1..32 descriptors');
-  if (['configs', 'schedules', 'providers', 'calendars', 'objectives', 'resources', 'adaptSettings'].some(key => manifest[key]?.length)
+  if ((!unified && (manifest.configs?.length || manifest.schedules?.length)) || ['providers', 'calendars', 'objectives', 'resources', 'adaptSettings'].some(key => manifest[key]?.length)
     || manifest.accounting || manifest.adaptPolicy || manifest.strategies) throw new Error('output observations require the scalar/sensor profile');
   const seen = new Set();
   for (const descriptor of descriptors) {
@@ -40,7 +41,8 @@ export function validateOutputObservationRails(manifest, bytes) {
     data = data.subarray(10, 10 + length);
     view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   }
-  if (view.getUint16(4, true) < 1 || view.getUint16(4, true) > 28 || [17, 22, 25].includes(view.getUint16(4, true))) throw new Error('unsupported GFB input table format');
+  const version = view.getUint16(4, true);
+  if (version < 1 || version > 30 || [17, 22, 25, 29].includes(version)) throw new Error('unsupported GFB input table format');
   const expected = new Set((manifest.outputObservations ?? []).flatMap(item => OUTPUT_OBSERVATION_ROLES.map(role => item[`${role}Input`])));
   let offset = 6;
   const text = () => {
@@ -49,14 +51,23 @@ export function validateOutputObservationRails(manifest, bytes) {
     const result = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(offset, offset + length)); offset += length;
     return result;
   };
+  if (version === 30) {
+    const flags = view.getUint8(offset++);
+    if (data !== bytes || !!(flags & 128) !== !!manifest.outputObservations?.length) throw new Error('unsupported GFB30 requirements');
+    if (flags & 4) { text(); offset += 24; }
+  }
   text(); offset += 4;
   const count = view.getUint16(offset, true); offset += 2;
   if (count > 128) throw new Error('GFB input bound exceeded');
+  const restart = new Set(version === 30 && manifest.lifecycle ? ['restart_event','restart_reason'] : []);
   for (let index = 0; index < count; index++) {
     const name = text(), type = view.getUint8(offset++);
+    if (version === 30 && ['restart_event','restart_reason'].includes(name)
+        && (!restart.delete(name) || type !== (name === 'restart_event' ? 1 : 2))) throw new Error('invalid GFB30 restart input');
     if (!name.startsWith('__gf_output_')) continue;
     if (!expected.delete(name) || type !== 2) throw new Error('unbound or invalid private output observation rail');
   }
+  if (restart.size) throw new Error('missing GFB30 restart inputs');
   if (expected.size) throw new Error('output observation descriptor references missing rails');
 }
 

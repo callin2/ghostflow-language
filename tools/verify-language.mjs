@@ -341,6 +341,8 @@ export const LANGUAGE_TESTS = Object.freeze([
   'tests/ghostdiff.test.mjs',
   'tests/restart-reason-boundary.test.mjs',
   'tests/config-native-wasm-parity.test.mjs',
+  'tests/gfb30.test.mjs',
+  'tests/runtime-parity.test.mjs',
   'tests/estimate-evidence.test.mjs',
   'tests/issue-90-settings-stream.test.mjs',
 ]);

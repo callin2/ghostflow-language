@@ -8,6 +8,10 @@ Daily and DailySlots runtimes can now export and restore exact-Program terminal 
 
 ## Unreleased
 
+### 2026-12-17 — Unified control target (Reference §1)
+
+`<!-- ghostflow:gfb30 -->` selects one GFB1 version 30 program for settings, schedules and control. The simulator and native runner can now replay the same typed clock, setting edits and logical inputs. Unknown or repeated target directives fail compilation. Signed unified programs require matching execution semantics, ABI and features; a different compiler build alone does not reject them.
+
 ### 2026-12-14 — Sequential operator checkpoints (Reference §§3, 5.2)
 
 The opt-in Rust profile accepts `operator-32` at revision 32 instead of exhausting a 32-entry history. GFCX5 replaces sequential IDs and live UTC Range history with a revision and per-row days. It imports validated sequential GFCX4 records; default hosts retain explicit histories. Native `context_runtime_tests::sequential` covers 1,000 edits, eight daily starts for a year, rewind and restart.

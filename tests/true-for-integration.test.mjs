@@ -7,9 +7,9 @@ import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
 // Executable target contract, initially RED. The compiler rejection is not
 // caught: accepting syntax alone must still fail the manifest/runtime assertions.
 const filename = 'true-for-certified.input-v1.ghost.md';
-async function compile() {
+async function compile(prefix = '') {
   const source = await fs.readFile(new URL(`./fixtures/${filename}`, import.meta.url), 'utf8');
-  return compileSource(source, { filename });
+  return compileSource(prefix + source, { filename });
 }
 const intervalInputs = Object.fromEntries(
   ['present', 'epoch', 'id', 'start', 'end', 'value', 'quality', 'fault']
@@ -50,8 +50,8 @@ test('true_for literate artifact declares certified interval bindings and a Bool
   assert.equal(artifact.manifest.timers.length, 0, 'certificates are not scan timers');
 });
 
-test('true_for public runtime uses explicit Driver intervals and reaches the exact duration boundary', async t => {
-  const artifact = await compile();
+for (const prefix of ['', '<!-- ghostflow:gfb30 -->\n']) test(`true_for public runtime uses explicit Driver intervals and reaches the exact duration boundary ${prefix?'GFB30':'GFB6'}`, async t => {
+  const artifact = await compile(prefix);
   const expected = descriptor(artifact);
   assert.deepEqual(artifact.manifest.signals, [expected]);
   const sourceTag = expected.sources[0].tag;

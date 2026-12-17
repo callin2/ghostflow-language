@@ -16,8 +16,32 @@ pub struct RollingOutputPolicyDescriptor {
 }
 
 impl RollingOutputPolicyDescriptor {
+    pub(super) fn read_group(reader: &mut Reader<'_>) -> Result<Self> {
+        let policy = Self {
+            resource: reader.string()?,
+            output: "all_outputs".into(),
+            window_ms: reader.u64()?,
+            limit_ms: reader.u64()?,
+            reserve_ms: reader.u64()?,
+        };
+        if !identifier(&policy.resource)
+            || policy.reserve_ms == 0
+            || policy.reserve_ms > policy.limit_ms
+            || policy.limit_ms > policy.window_ms
+            || policy.window_ms > MAX_EXACT_DURATION
+        {
+            return Err(Error::new("invalid GFB30 output budget"));
+        }
+        Ok(policy)
+    }
     /// Validate the mandatory profile and return only its immutable policy.
     pub fn inspect(bytes: &[u8]) -> Result<Self> {
+        if bytes.get(4..6) == Some(&[30, 0]) {
+            return Module::load(bytes)?
+                .output_budget()
+                .cloned()
+                .ok_or(Error::new("missing GFB30 budget"));
+        }
         Ok(RollingOutputProgram::load(bytes)?.descriptor)
     }
 }

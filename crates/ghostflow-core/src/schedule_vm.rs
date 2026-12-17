@@ -262,7 +262,7 @@ pub(crate) fn load_prelude(
                     }));
                 (site, name)
             }
-            3 if matches!(format, 8 | 9 | 11 | 12 | 13 | 14 | 15 | 16 | 27) => {
+            3 if matches!(format, 8 | 9 | 11 | 12 | 13 | 14 | 15 | 16 | 27 | 30) => {
                 let site = reader.u32()?;
                 let name = reader.string()?;
                 let timezone = reader.string()?;
@@ -274,7 +274,7 @@ pub(crate) fn load_prelude(
                     return Err(Error::new("invalid Daily descriptor"));
                 }
                 let weekday_mask = reader.u8()?;
-                if if format == 27 {
+                if if matches!(format, 27 | 30) {
                     weekday_mask > 127
                 } else {
                     weekday_mask != 0
@@ -323,7 +323,7 @@ pub(crate) fn load_prelude(
                     }));
                 (site, name)
             }
-            4 if matches!(format, 9 | 11 | 12 | 13 | 14 | 15 | 16) => {
+            4 if matches!(format, 9 | 11 | 12 | 13 | 14 | 15 | 16 | 30) => {
                 let site = reader.u32()?;
                 let name = reader.string()?;
                 let timezone = reader.string()?;
@@ -397,6 +397,7 @@ pub(crate) fn load_prelude(
             }
             kind if (matches!(kind, 5..=9)
                 && matches!(format, 11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20))
+                || (matches!(kind,5..=9|13..=17|19..=22|24|25) && format == 30)
                 || (kind == 13 && matches!(format, 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20))
                 || (kind == 15 && matches!(format, 15 | 16 | 18))
                 || (kind == 17 && format == 18)
@@ -432,7 +433,7 @@ pub(crate) fn load_prelude(
                 result.schedules.push(PulseDescriptor::Context(descriptor));
                 identity
             }
-            23 if format == 26 => {
+            23 if matches!(format, 26 | 30) => {
                 let descriptor = crate::context_vm::load_weekday(reader, inputs)?;
                 let identity = (descriptor.site, descriptor.name.clone());
                 result
@@ -441,7 +442,7 @@ pub(crate) fn load_prelude(
                 result.schedules.push(PulseDescriptor::Weekday(descriptor));
                 identity
             }
-            18 if format == 18 => {
+            18 if matches!(format, 18 | 30) => {
                 let descriptor = crate::context_vm::load_calendar(reader, inputs)?;
                 let identity = (descriptor.site, descriptor.name.clone());
                 result
@@ -450,7 +451,7 @@ pub(crate) fn load_prelude(
                 result.schedules.push(PulseDescriptor::Calendar(descriptor));
                 identity
             }
-            10 if matches!(format, 11 | 12 | 13 | 14 | 15 | 16) => {
+            10 if matches!(format, 11..=16 | 30) => {
                 let descriptor = crate::context_vm::load_natural(reader, inputs)?;
                 let identity = (descriptor.site, descriptor.name.clone());
                 result
@@ -470,7 +471,7 @@ pub(crate) fn load_prelude(
                     .push(PulseDescriptor::Accounting(descriptor));
                 identity
             }
-            12 if matches!(format, 11 | 12 | 13 | 14 | 15 | 16 | 19 | 20 | 26) => {
+            12 if matches!(format, 11 | 12 | 13 | 14 | 15 | 16 | 19 | 20 | 26 | 30) => {
                 let descriptor = crate::settings_stream::load(reader, inputs)?;
                 let identity = (descriptor.id, descriptor.name.clone());
                 result
@@ -479,7 +480,7 @@ pub(crate) fn load_prelude(
                 result.schedules.push(PulseDescriptor::Config(descriptor));
                 identity
             }
-            2 if format == 6 => {
+            2 if matches!(format, 6 | 30) => {
                 let signal = crate::true_for_vm::load(reader, inputs)?;
                 let identity = (signal.site, signal.name.clone());
                 result
@@ -497,6 +498,53 @@ pub(crate) fn load_prelude(
             return Err(Error::new("duplicate prelude name"));
         }
     }
+    if format == 30 {
+        use crate::context_vm::{ScheduleDefinition::CivilPulse, ScheduleDescriptor};
+        for entry in &mut result.schedules {
+            let (site, name, gap_ms, when, definition) = match entry {
+                PulseDescriptor::Daily(d) => (
+                    d.site,
+                    core::mem::take(&mut d.name),
+                    d.gap_ms,
+                    core::mem::take(&mut d.when),
+                    CivilPulse {
+                        timezone: core::mem::take(&mut d.timezone),
+                        dst_missing: d.dst_missing,
+                        dst_repeated: d.dst_repeated,
+                        weekday_mask: d.weekday_mask,
+                        starts: vec![(0, d.at_ms)],
+                    },
+                ),
+                PulseDescriptor::DailySlots(d) => (
+                    d.site,
+                    core::mem::take(&mut d.name),
+                    d.gap_ms,
+                    core::mem::take(&mut d.when),
+                    CivilPulse {
+                        timezone: core::mem::take(&mut d.timezone),
+                        dst_missing: d.dst_missing,
+                        dst_repeated: d.dst_repeated,
+                        weekday_mask: 0,
+                        starts: d
+                            .slots
+                            .iter()
+                            .map(|&(key, m)| (key, u64::from(m) * 60_000))
+                            .collect(),
+                    },
+                ),
+                _ => continue,
+            };
+            *entry = PulseDescriptor::Context(ScheduleDescriptor {
+                site,
+                name,
+                gap_ms,
+                when,
+                definition,
+                clock_hold_ms: None,
+                cancel: vec![1, 0],
+            });
+        }
+    }
     Ok(result)
 }
 
@@ -510,10 +558,7 @@ pub(crate) fn projection_type(
         return Err(Error::new("schedule projection index"));
     }
     if field
-        > if matches!(
-            format,
-            11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-        ) {
+        > if matches!(format, CONTEXT_FORMATS!()) {
             2
         } else {
             1

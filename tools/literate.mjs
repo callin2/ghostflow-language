@@ -90,9 +90,18 @@ export function extractLiterate(markdown, { filename = '<literate>' } = {}) {
     });
   }
   if (!chunks.length) throw new LiterateError(filename, 1, 1, 'no executable ghost code');
+  let bytecodeTarget;
   for (const [index, node] of topLevel.entries()) {
     if (node.type !== 'html_block' || typeof node.literal !== 'string') continue;
     const [[firstLine, firstColumn], [lastLine, lastColumn]] = node.sourcepos;
+    if (node.literal.trimStart().startsWith('<!-- ghostflow:gfb')) {
+      const target = /^<!-- ghostflow:gfb(\d+) -->$/.exec(node.literal.trim());
+      if (!target || bytecodeTarget !== undefined) {
+        throw new LiterateError(filename, firstLine, sourceColumn(firstLine, firstColumn), 'malformed or duplicate GhostFlow bytecode target');
+      }
+      bytecodeTarget = target[1];
+      continue;
+    }
     const match = ANCHOR.exec(node.literal);
     if (!match) {
       if (node.literal.startsWith('<!-- ghostflow:anchor') && !node.literal.includes('\n')) {
@@ -113,7 +122,8 @@ export function extractLiterate(markdown, { filename = '<literate>' } = {}) {
       source: range(filename, bodyFirstLine, bodyFirstColumn, bodyLastLine, bodyLastColumn),
     });
   }
-  return { code: chunks.join('\n'), sourceMap, warnings, anchors, linkDirectives };
+  return { code: chunks.join('\n'), sourceMap, warnings, anchors, linkDirectives,
+    ...(bytecodeTarget === undefined ? {} : { bytecodeTarget }) };
 }
 
 /** Maps copied characters (and the end-of-line insertion point), never generated separators. */

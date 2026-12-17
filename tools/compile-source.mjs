@@ -1,4 +1,5 @@
 import { attachIntentMetadata, remapSourceTrace } from './source-trace.mjs';
+import { UNIFIED_FORMAT, UNIFIED_VERSION } from './runtime-features.mjs';
 import { emitInteractionSchema } from './interaction-schema.mjs';
 import { extractLiterate, mapSourcePosition } from './literate.mjs';
 import { compileAccountingControl, compileControl, compileControlPolicyDescriptorArtifact, compileResourcePolicyArtifact, compileScheduleDescriptorArtifact, compileTemporalDescriptorArtifact, hasTemporalDescriptorCalls, isDailyWindowRun, isExecutablePulseSchedule, isExecutableRangeSchedule, parseControl } from './control.mjs';
@@ -140,6 +141,12 @@ function compileLiterateCore({ source, filename, interactionSourceIdentity, lega
   telemetry?.phase('parse');
   try {
     ast = parseControl(extraction.code, { filename });
+    const unified = extraction.bytecodeTarget !== undefined;
+    if (unified && extraction.bytecodeTarget !== String(UNIFIED_VERSION)) throw new Error('unsupported GhostFlow bytecode target');
+    if (unified && (legacyAdmission || ast.kind !== 'control'
+      || ast.body.some(item => ['shared-constraints','continuous-policy'].includes(item.kind)) || hasTemporalDescriptorCalls(ast))) {
+      throw new Error('unsupported mandatory GFB30 feature');
+    }
     if (legacyAdmission) legacyAdmissionInputs(ast, legacyAdmission);
     telemetry?.ast(ast);
     telemetry?.phase('compile_lower_encode');
@@ -147,21 +154,22 @@ function compileLiterateCore({ source, filename, interactionSourceIdentity, lega
       hardwareDeclaration.locations['/hardware'] ?? hardwareDeclaration.locations['/profile'], 'hardware declarations in executable import composition are not supported');
     stage = 'semantic';
     if (options.sourceClosure !== undefined && ast.imports?.length) {
-      composition = compileComposition(source, filename, options.sourceClosure);
+      composition = compileComposition(source, filename, options.sourceClosure, unified);
       result = composition.result;
     } else result = ast.kind === 'resource-policy'
       ? compileResourcePolicyArtifact(extraction.code, { filename })
       : ast.body.some(item => ['shared-constraints', 'continuous-policy'].includes(item.kind))
         ? compileControlPolicyDescriptorArtifact(extraction.code, { filename })
       : ast.body.some(item => item.kind === 'account' || item.kind === 'account-constraints')
-        ? compileAccountingControl(extraction.code, { filename })
+        ? compileAccountingControl(extraction.code, { filename, unified })
       : ast.body.some(item => item.kind === 'schedule' && !isExecutablePulseSchedule(item) && !isExecutableRangeSchedule(item) && !isDailyWindowRun(item)
         && Object.keys(item.policy ?? {}).some(key => key !== 'fallback'))
         ? compileScheduleDescriptorArtifact(extraction.code, { filename })
         : hasTemporalDescriptorCalls(ast)
           ? compileTemporalDescriptorArtifact(extraction.code, { filename })
-          : compileControl(extraction.code, { filename,
+          : compileControl(extraction.code, { filename, unified,
             ...(legacyAdmission ? { rawSnapshotInputs: legacyAdmission.inputs.map(input => input.name) } : {}) });
+    if (unified && result.manifest.format !== UNIFIED_FORMAT) throw new Error('GFB30 lowering unavailable');
     if (legacyAdmission) {
       result = attachLegacyAdmission(result, source, legacyAdmission, ast);
       if (result.traceMetadata) result.traceMetadata = { ...result.traceMetadata, moduleFingerprint: moduleFingerprint(result.bytes) };

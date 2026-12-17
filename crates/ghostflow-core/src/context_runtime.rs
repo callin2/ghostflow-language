@@ -528,6 +528,84 @@ impl crate::Runtime {
         Ok(())
     }
 
+    /// Import a config-only checkpoint into a pristine solar observer. The caller
+    /// authenticates the old record and exact schema; no old module is executed.
+    pub fn import_solar_settings(&self, fingerprint: u64, bytes: &[u8]) -> Result<Vec<u8>> {
+        let desc = self.settings_descriptors()?;
+        let module = self
+            .module
+            .as_ref()
+            .ok_or_else(|| invalid("missing module"))?;
+        let mut target = self
+            .context_runtime
+            .clone()
+            .ok_or_else(|| invalid("no context"))?;
+        let n = target.configs.len();
+        if self.next_tick != 1 || target.restored_once || !target.sequential_operator
+            || target.settings_revision != 0 || module.bytecode_format_version() != 30
+            || n == 0 || n >= desc.len() || !target.bindings.is_empty()
+            || !desc[..n].iter().all(|d| matches!(d, PulseDescriptor::Config(_)))
+            || !desc[n..].iter().all(|d| matches!(d, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::SolarContext { .. })))
+        { return Err(invalid("expected fresh solar observer")); }
+        let mut base = target.clone();
+        base.engines.truncate(n);
+        let old = base.restored(&desc[..n], fingerprint, bytes)?;
+        if old
+            .configs
+            .iter()
+            .any(|c| c.current.is_err() || c.descriptor.kind == 3)
+        {
+            return Err(invalid("invalid scalar settings"));
+        }
+        target.configs = old.configs;
+        target.settings_revision = old.settings_revision;
+        target.snapshot(desc, module.fingerprint)
+    }
+
+    /// Offline conversion only: a restored settings-only stream into a fresh
+    /// program. Never transfer schedule cursors or change either live runtime.
+    pub fn migrated_settings_checkpoint(&self, old: &Self) -> Result<Vec<u8>> {
+        let from = old
+            .context_runtime
+            .as_ref()
+            .ok_or_else(|| invalid("missing old context"))?;
+        let mut to = self
+            .context_runtime
+            .clone()
+            .ok_or_else(|| invalid("missing new context"))?;
+        let module = self
+            .module
+            .as_ref()
+            .ok_or_else(|| invalid("missing module"))?;
+        let descriptors = self.settings_descriptors()?;
+        if old.next_tick != 1 || self.next_tick != 1 || !from.restored_once || to.restored_once
+            || !from.sequential_operator || !to.sequential_operator || to.settings_revision != 0
+            || old.module.as_ref().map(|m| m.bytecode_format_version()) != Some(11)
+            || module.bytecode_format_version() != 30 || from.configs.is_empty()
+            || from.configs.len() != to.configs.len()
+            || old.settings_descriptors()?.iter().any(|d| !matches!(d, PulseDescriptor::Config(_)))
+            || descriptors.iter().any(|d| match d {
+                PulseDescriptor::Config(_) | PulseDescriptor::Weekday(_) => false,
+                // Only the fresh target owns solar cursors. Never import a past event.
+                PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::SolarContext { .. }) => false,
+                PulseDescriptor::Context(c) => !matches!(&c.definition, ScheduleDefinition::Periodic { every, .. } if every.id == 0),
+                _ => true,
+            })
+        { return Err(invalid("incompatible settings migration")); }
+        for (src, dst) in from.configs.iter().zip(&mut to.configs) {
+            if src.descriptor != dst.descriptor || src.descriptor.kind == 3 || src.current.is_err()
+            {
+                return Err(invalid("incompatible scalar setting"));
+            }
+            *dst = src.clone();
+        }
+        to.settings_revision = from.settings_revision;
+        to.last_event_position = from.last_event_position;
+        let bytes = to.snapshot(descriptors, module.fingerprint)?;
+        to.restored(descriptors, module.fingerprint, &bytes)?;
+        Ok(bytes)
+    }
+
     /// Validate a proposed operator batch without assigning keys or publishing an emission.
     /// The actual scan repeats these checks against its own clock and current state.
     pub fn preflight_operator_settings(
@@ -746,11 +824,20 @@ impl ContextRuntime {
     ) -> Result<Self> {
         let mut staged = self.clone();
         staged.clock.poll(clock)?;
+        let mut observed = false;
         for (descriptor, engine) in descriptors.iter().zip(&mut staged.engines) {
+            if !matches!(descriptor, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::UtcDaily { .. } | ScheduleDefinition::CivilPulse { .. }))
+            {
+                continue;
+            }
+            observed = true;
             let (PulseDescriptor::Context(desc), Some(engine)) = (descriptor, engine) else {
                 return Err(invalid("UTC Daily schedule binding mismatch"));
             };
             engine.observe_daily_paused(desc, clock)?;
+        }
+        if !observed {
+            return Err(invalid("missing UTC Daily descriptor"));
         }
         Ok(staged)
     }

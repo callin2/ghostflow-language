@@ -14,7 +14,7 @@ import { isInt32, intSettingsIssue } from '../../tools/int-settings.mjs';
 import { physicalManifestInputs, validateLifecycleManifest } from '../../tools/lifecycle-contract.mjs';
 import { validateLegacyAdmission, preflightLegacyAdmission } from '../../tools/legacy-admission-contract.mjs';
 import { OUTPUT_OBSERVATION_FORMAT, OUTPUT_OBSERVATION_ROLES, validateOutputObservationsManifest, validateOutputObservationRails, validateOutputObservation } from '../../tools/output-observation-contract.mjs';
-import { validateRequiredRuntimeFeatures } from '../../tools/runtime-features.mjs';
+import { FEATURES, UNIFIED_FORMAT, UNIFIED_VERSION, validateRequiredRuntimeFeatures } from '../../tools/runtime-features.mjs';
 import { compileSourceSync } from '../../tools/compile-source.mjs';
 import { canonicalJson } from '../../tools/canonical-json.mjs';
 import { equalBytes, sha256Hex } from '../../tools/sha256.mjs';
@@ -40,7 +40,8 @@ const CIVIL_RANGE_FORMAT = 'GhostFlow/control-v21';
 const DAILY_WINDOW_RUN_FORMAT = 'GhostFlow/control-v28';
 const WEEKDAY_DAILY_FORMAT = 'GhostFlow/control-v27';
 const ROLLING_OUTPUT_FORMAT = 'GhostFlow/control-v29';
-const contextManifest = manifest => manifest?.format === STREAM_CONTEXT_FORMAT
+export { contextManifest };
+const contextManifest = manifest => manifest?.format === STREAM_CONTEXT_FORMAT || manifest?.format === UNIFIED_FORMAT && !!(manifest.configs?.length || manifest.schedules?.length || manifest.weekdayConditions?.length || manifest.calendarConditions?.length || manifest.naturalConditions?.length)
   || manifest?.format === RANGE_LIVE_START_FORMAT
   || manifest?.format === TIMESLOTS_RANGE_FORMAT
   || manifest?.format === CIVIL_RANGE_FORMAT
@@ -274,10 +275,12 @@ function validateCanonicalUnit(item, label) {
 function validateContextManifest(input, bytecodeFormat) {
   const manifest = record(input, 'manifest');
   keys(manifest, ['format','name','inputs','outputs','sensors','schedules','timers','signals','configs','bytecodeSha256'],
-    ['providers','calendars','naturalConditions','calendarConditions','weekdayConditions','accounting','resources','objectives','adaptSettings','lifecycle','legacyAdmission','requiredRuntimeFeatures','sensorInstances','monitoring'], 'manifest');
+    ['providers','calendars','naturalConditions','calendarConditions','weekdayConditions','accounting','resources','objectives','adaptSettings','lifecycle','legacyAdmission','requiredRuntimeFeatures','sensorInstances','monitoring',...(bytecodeFormat===30?['outputObservations']:[])], 'manifest');
+  if (bytecodeFormat === 30) validateOutputObservationsManifest(manifest, bytecodeFormat);
   validateRequiredRuntimeFeatures(manifest);
   const lifecycle = validateLifecycleManifest(manifest);
-  if (manifest.format === DAILY_WINDOW_RUN_FORMAT ? bytecodeFormat !== 28 : manifest.format === WEEKDAY_CONDITION_FORMAT ? bytecodeFormat !== 26 : manifest.format === NATURAL_WEEKDAY_FORMAT ? bytecodeFormat !== 24 : manifest.format === AT_WINDOW_FORMAT ? bytecodeFormat !== 23 : manifest.format === CIVIL_RANGE_FORMAT ? bytecodeFormat !== 21 : manifest.format === TIMESLOTS_RANGE_FORMAT ? bytecodeFormat !== 20 : manifest.format === RANGE_LIVE_START_FORMAT ? bytecodeFormat !== 19 : manifest.format === CALENDAR_EXECUTION_FORMAT ? bytecodeFormat !== 18 : manifest.format === SOLAR_CONTEXT_FORMAT ? bytecodeFormat !== 16 : manifest.format === HOLIDAY_FORMAT ? bytecodeFormat !== 15 : manifest.format === AT_FORMAT ? bytecodeFormat !== 14 : manifest.format === AVAILABILITY_FORMAT ? bytecodeFormat !== 13 : ![11, 12].includes(bytecodeFormat)) throw new Error('context manifest requires its matching GFB format');
+  if (manifest.format === UNIFIED_FORMAT ? bytecodeFormat !== 30
+    : manifest.format === DAILY_WINDOW_RUN_FORMAT ? bytecodeFormat !== 28 : manifest.format === WEEKDAY_CONDITION_FORMAT ? bytecodeFormat !== 26 : manifest.format === NATURAL_WEEKDAY_FORMAT ? bytecodeFormat !== 24 : manifest.format === AT_WINDOW_FORMAT ? bytecodeFormat !== 23 : manifest.format === CIVIL_RANGE_FORMAT ? bytecodeFormat !== 21 : manifest.format === TIMESLOTS_RANGE_FORMAT ? bytecodeFormat !== 20 : manifest.format === RANGE_LIVE_START_FORMAT ? bytecodeFormat !== 19 : manifest.format === CALENDAR_EXECUTION_FORMAT ? bytecodeFormat !== 18 : manifest.format === SOLAR_CONTEXT_FORMAT ? bytecodeFormat !== 16 : manifest.format === HOLIDAY_FORMAT ? bytecodeFormat !== 15 : manifest.format === AT_FORMAT ? bytecodeFormat !== 14 : manifest.format === AVAILABILITY_FORMAT ? bytecodeFormat !== 13 : ![11, 12].includes(bytecodeFormat)) throw new Error('context manifest requires its matching GFB format');
   name(manifest.name, 'manifest.name');
   if (!/^[0-9a-f]{64}$/.test(manifest.bytecodeSha256)) throw new Error('invalid bytecode SHA-256');
   const inputs = validateList(manifest.inputs, 'manifest.inputs', ['name','type'], ['canonicalUnit']);
@@ -292,7 +295,7 @@ function validateContextManifest(input, bytecodeFormat) {
   const sensorInstances = validateList(manifest.sensorInstances ?? [], 'manifest.sensorInstances',
     ['name','type','sampleMs','validMin','validMax','filter','window','staleMs','recoverSamples','valueInput','okInput','faultInput','sourceSensor','instance','port'],
     ['optional','alpha','canonicalUnit','samplePresentInput','sampleEpochInput','sampleIdInput','sampleTimestampInput']);
-  if (sensorInstances.length && manifest.format !== STREAM_CONTEXT_FORMAT)
+  if (sensorInstances.length && ![STREAM_CONTEXT_FORMAT, UNIFIED_FORMAT].includes(manifest.format))
     throw new Error('context sensor instances require control-v10');
   const objectives = validateList(manifest.objectives ?? [], 'manifest.objectives',
     ['name','measure','target','manipulate','output','controller','binding','executable','bindings']);
@@ -314,9 +317,9 @@ function validateContextManifest(input, bytecodeFormat) {
   const weekdayConditions = validateList(manifest.weekdayConditions ?? [], 'manifest.weekdayConditions',
     ['site','timezone','mask','result','projectionInputs']);
   if (manifest.format === CALENDAR_EXECUTION_FORMAT && !calendarConditions.length && !schedules.some(item => item.day && item.policy?.basis?.kind === 'range')) throw new Error('calendar execution profile requires a calendar Result or Range');
-  if (manifest.format !== CALENDAR_EXECUTION_FORMAT && calendarConditions.length) throw new Error('calendar Result requires control-v18');
-  if (manifest.format !== WEEKDAY_CONDITION_FORMAT && weekdayConditions.length) throw new Error('weekday Conditions require control-v26');
-  if (manifest.format === WEEKDAY_CONDITION_FORMAT && (!weekdayConditions.length || weekdayConditions.some(item =>
+  if (![CALENDAR_EXECUTION_FORMAT,UNIFIED_FORMAT].includes(manifest.format) && calendarConditions.length) throw new Error('calendar Result requires control-v18 or v30');
+  if (![WEEKDAY_CONDITION_FORMAT, UNIFIED_FORMAT].includes(manifest.format) && weekdayConditions.length) throw new Error('weekday Conditions require control-v26 or v30');
+  if ((manifest.format === WEEKDAY_CONDITION_FORMAT || weekdayConditions.length) && (!weekdayConditions.length || weekdayConditions.some(item =>
     !Number.isSafeInteger(item.site) || item.site <= 0 || typeof item.timezone !== 'string' || !item.timezone ||
     !Number.isSafeInteger(item.mask) || item.mask < 1 || item.mask > 127))) throw new Error('weekday condition profile requires typed weekday conditions');
   const accounting = manifest.accounting === undefined ? null : copy(record(manifest.accounting, 'manifest.accounting'));
@@ -346,7 +349,7 @@ function validateContextManifest(input, bytecodeFormat) {
   for (const item of outputs) { portName(item.name, 'output.name'); type(item.type, `output ${item.name}.type`); validateCanonicalUnit(item, `output ${item.name}`); }
   for (const item of schedules) {
     name(item.name, 'schedule.name'); safeInteger(item.site, 'schedule.site', 1, 0xffff_ffff);
-    if (manifest.format === DAILY_WINDOW_RUN_FORMAT) {
+    if (manifest.format === DAILY_WINDOW_RUN_FORMAT || bytecodeFormat===30 && item.kind==='daily' && ['window','run'].includes(item.policy?.basis?.kind)) {
       keys(item, ['kind','site','name','timezone','dstMissing','dstRepeated','policy','atMs'], ['day'], 'UTC Daily');
       const policy = record(item.policy, 'UTC Daily policy');
       const basis = record(policy.basis, 'UTC Daily basis');
@@ -370,11 +373,11 @@ function validateContextManifest(input, bytecodeFormat) {
       continue;
     }
     if (item.kind === 'at') {
-      if (![AT_FORMAT, AT_WINDOW_FORMAT].includes(manifest.format)) throw new Error('At requires its matching control and GFB profile');
+      if (![AT_FORMAT, AT_WINDOW_FORMAT,UNIFIED_FORMAT].includes(manifest.format)) throw new Error('At requires its matching control and GFB profile');
       keys(item, ['kind','site','name','policy','atMs'], [], 'At schedule');
       safeInteger(item.atMs, 'At atMs', 0, 253_402_300_799_999);
       keys(record(item.policy, 'At policy'), ['basis','when','clock','gapMs','recovery','fallback'], [], 'At policy');
-      if (manifest.format === AT_WINDOW_FORMAT) {
+      if (manifest.format === AT_WINDOW_FORMAT || bytecodeFormat===30 && item.policy.basis!=='pulse') {
         keys(record(item.policy.basis, 'At Window basis'), ['kind','durationMs'], [], 'At Window basis');
         if (item.policy.basis.kind !== 'window') throw new Error('At Window requires window basis');
         safeInteger(item.policy.basis.durationMs, 'At Window durationMs', 1, 253_402_300_799_999 - item.atMs);
@@ -386,9 +389,10 @@ function validateContextManifest(input, bytecodeFormat) {
       continue;
     }
     if (item.kind === 'solar') {
-      if (![SOLAR_CONTEXT_FORMAT, NATURAL_WEEKDAY_FORMAT].includes(manifest.format)) throw new Error('context Solar requires matching control and GFB profile');
-      keys(item, ['kind','site','name','timezone','latitude','longitude','event','offsetMs','policy','configIds'], manifest.format === NATURAL_WEEKDAY_FORMAT ? ['day'] : [], 'context Solar schedule');
-      if (manifest.format === NATURAL_WEEKDAY_FORMAT) keys(record(item.day, 'weekday rule'), ['kind','mask'], [], 'weekday rule');
+      if (![SOLAR_CONTEXT_FORMAT, NATURAL_WEEKDAY_FORMAT,UNIFIED_FORMAT].includes(manifest.format)) throw new Error('context Solar requires matching control and GFB profile');
+      const filtered = manifest.format === NATURAL_WEEKDAY_FORMAT || bytecodeFormat===30 && item.day;
+      keys(item, ['kind','site','name','timezone','latitude','longitude','event','offsetMs','policy','configIds'], filtered ? ['day'] : [], 'context Solar schedule');
+      if (filtered) keys(record(item.day, 'weekday rule'), ['kind','mask'], [], 'weekday rule');
       if (!Array.isArray(item.configIds) || item.configIds.length > 128
         || item.configIds.some((id, index) => !Number.isSafeInteger(id) || id <= 0 || id > 0xffff_ffff
           || index > 0 && id <= item.configIds[index - 1] || !configs.some(config => config.id === id))) throw new Error('invalid context Solar config dependencies');
@@ -403,9 +407,9 @@ function validateContextManifest(input, bytecodeFormat) {
     if (!['periodic','cron','daily','daily-slots','tide'].includes(item.kind)) throw new Error('unsupported context schedule kind');
     const range = item.policy?.basis?.kind === 'range';
     if (range) {
-      const civilRange = bytecodeFormat === 21 && item.kind === 'daily-slots' && item.timezone !== 'UTC';
-      if ((!civilRange && (![12, 13, 15, 16, 18, 19, 20].includes(bytecodeFormat) || item.timezone !== 'UTC')) || item.day && bytecodeFormat !== 18
-        || item.selectedConfig && bytecodeFormat !== 20 || !['daily','daily-slots'].includes(item.kind)) throw new Error('executable Range requires GFB12 and immutable UTC Daily or DailySlots');
+      const civilRange = [21,30].includes(bytecodeFormat) && item.kind === 'daily-slots' && item.timezone !== 'UTC';
+      if ((!civilRange && (![12,13,15,16,18,19,20,30].includes(bytecodeFormat) || item.timezone !== 'UTC')) || item.day && ![18,30].includes(bytecodeFormat)
+        || item.selectedConfig && ![20,30].includes(bytecodeFormat) || !['daily','daily-slots'].includes(item.kind)) throw new Error('executable Range requires GFB12 and immutable UTC Daily or DailySlots');
       const policy = record(item.policy, `schedule ${item.name}.policy`);
       keys(policy, ['basis','when','cancelWhen','clock','gapMs','recovery','fallback'], [], `schedule ${item.name}.policy`);
       keys(record(policy.basis, 'Range basis'), ['kind','durationMs'], ['durationConfig','durationConfigId','startConfig','startConfigId'], 'Range basis');
@@ -442,7 +446,7 @@ function validateContextManifest(input, bytecodeFormat) {
       }
       if (hasStartConfig !== hasStartConfigId) throw new Error('Range start config metadata must include name and id together');
       if (hasStartConfig) {
-        if (manifest.format !== RANGE_LIVE_START_FORMAT || item.kind !== 'daily' || starts.length !== 1 || item.day) throw new Error('Range live start requires GFB19 immutable UTC Daily');
+        if (![RANGE_LIVE_START_FORMAT,UNIFIED_FORMAT].includes(manifest.format) || item.kind !== 'daily' || starts.length !== 1 || item.day) throw new Error('Range live start requires GFB19 immutable UTC Daily');
         name(policy.basis.startConfig, 'Range startConfig');
         const configId = safeInteger(policy.basis.startConfigId, 'Range startConfigId', 1, 0xffff_ffff);
         const config = configs.find(c => c.id === configId);
@@ -457,20 +461,27 @@ function validateContextManifest(input, bytecodeFormat) {
         || !calendars.some(calendar => calendar.name === item.day.calendar && calendar.type === 'WorkCalendar')
         || starts[0] + policy.basis.durationMs > 86_400_000)) throw new Error('work calendar Range must be typed and stay within one civil date');
     }
+    if (bytecodeFormat===30 && item.policy?.basis==='pulse' && !item.selectedConfig
+        && (item.kind==='daily-slots' || item.kind==='daily' && (!item.day || item.day.kind==='weekday'))) {
+      if (!['skip','next_valid'].includes(item.dstMissing) || !['first','second','both','skip'].includes(item.dstRepeated)
+          || item.policy.clock!=='trusted_only' || item.policy.recovery!=='baseline' || item.policy.fallback!=='skip') throw new Error('invalid civil pulse policy');
+      if (item.day) safeInteger(item.day.mask,'weekday mask',1,127);
+      continue;
+    }
     if (!range && item.kind === 'daily') {
       if (!['workday','offday','holiday'].includes(item.day?.kind)) throw new Error('context Daily requires calendar day');
       const holiday = item.day.kind === 'holiday';
-      if (holiday && ![HOLIDAY_FORMAT, SOLAR_CONTEXT_FORMAT, CALENDAR_EXECUTION_FORMAT].includes(manifest.format)) throw new Error('Holiday Daily requires its calendar profile');
+      if (holiday && ![HOLIDAY_FORMAT, SOLAR_CONTEXT_FORMAT, CALENDAR_EXECUTION_FORMAT,UNIFIED_FORMAT].includes(manifest.format)) throw new Error('Holiday Daily requires its calendar profile');
       if (!calendars.some(calendar => calendar.name === item.day.calendar
         && calendar.type === (holiday ? 'HolidayCalendar' : 'WorkCalendar'))) throw new Error('unbound or wrong-type Daily calendar');
     }
     if (!range && item.kind === 'daily-slots' && !item.selectedConfig) throw new Error('context DailySlots requires TimeSlots config');
     if (item.kind === 'tide' && !providers.some(p => p.name === item.source && p.type === 'TidePredictions')) throw new Error('unbound Tide provider');
-    if (item.kind === 'tide' && manifest.format === NATURAL_WEEKDAY_FORMAT) {
+    if (item.kind === 'tide' && (manifest.format === NATURAL_WEEKDAY_FORMAT || bytecodeFormat===30 && item.day)) {
       keys(record(item.day, 'weekday rule'), ['kind','mask'], [], 'weekday rule');
     } else if (item.kind === 'tide' && item.day) throw new Error('weekday rule requires control-v24');
     if (!range) {
-      validateClockPolicy(item.policy?.clock, { allowHold: [AVAILABILITY_FORMAT, HOLIDAY_FORMAT, SOLAR_CONTEXT_FORMAT, NATURAL_WEEKDAY_FORMAT].includes(manifest.format) && item.kind === 'tide' });
+      validateClockPolicy(item.policy?.clock, { allowHold: [AVAILABILITY_FORMAT, HOLIDAY_FORMAT, SOLAR_CONTEXT_FORMAT, NATURAL_WEEKDAY_FORMAT,UNIFIED_FORMAT].includes(manifest.format) && item.kind === 'tide' });
       if (item.policy?.fallback !== 'skip' || item.policy?.recovery !== 'baseline') throw new Error('unsupported context schedule fallback or recovery');
     }
   }
@@ -637,7 +648,8 @@ function validateManifest(input, { acceptSettings = false, bytecodeFormat = null
   validateRequiredRuntimeFeatures(manifest);
   const outputObservations = validateOutputObservationsManifest(manifest, bytecodeFormat);
   const lifecycle = validateLifecycleManifest(manifest);
-  if (manifest.format !== ROLLING_OUTPUT_FORMAT && manifest.format !== OUTPUT_OBSERVATION_FORMAT && manifest.format !== FORMAT && manifest.format !== INTEGER_FORMAT && !(manifest.format === SETTINGS_FORMAT && acceptSettings) && manifest.format !== SOLAR_FORMAT && manifest.format !== SCHEDULE_FORMAT && manifest.format !== WEEKDAY_DAILY_FORMAT && manifest.format !== SCHEDULE_SLOTS_FORMAT && manifest.format !== AVAILABILITY_FORMAT && manifest.format !== RANGE_LIVE_START_FORMAT && manifest.format !== TIMESLOTS_RANGE_FORMAT) throw new Error(`unsupported manifest format ${String(manifest.format)}`);
+  if ((manifest.format === UNIFIED_FORMAT) !== (bytecodeFormat === 30)) throw new Error('GFB30 manifest mismatch');
+  if (bytecodeFormat !== 30 && manifest.format !== ROLLING_OUTPUT_FORMAT && manifest.format !== OUTPUT_OBSERVATION_FORMAT && manifest.format !== FORMAT && manifest.format !== INTEGER_FORMAT && !(manifest.format === SETTINGS_FORMAT && acceptSettings) && manifest.format !== SOLAR_FORMAT && manifest.format !== SCHEDULE_FORMAT && manifest.format !== WEEKDAY_DAILY_FORMAT && manifest.format !== SCHEDULE_SLOTS_FORMAT && manifest.format !== AVAILABILITY_FORMAT && manifest.format !== RANGE_LIVE_START_FORMAT && manifest.format !== TIMESLOTS_RANGE_FORMAT) throw new Error(`unsupported manifest format ${String(manifest.format)}`);
   const settingsManifest = manifest.format === SETTINGS_FORMAT || manifest.format === INTEGER_FORMAT || manifest.format === AVAILABILITY_FORMAT;
   const solarManifest = manifest.format === SOLAR_FORMAT || manifest.format === INTEGER_FORMAT || manifest.format === AVAILABILITY_FORMAT;
   name(manifest.name, 'manifest.name');
@@ -738,7 +750,7 @@ function validateManifest(input, { acceptSettings = false, bytecodeFormat = null
   if (manifest.format === INTEGER_FORMAT && ![2, 3, 4, 5, 6].includes(bytecodeFormat)) throw new Error('v4 manifest requires GFB format 2, 3, 4, 5 or 6');
   if (bytecodeFormat === 4 && (![INTEGER_FORMAT, OUTPUT_OBSERVATION_FORMAT].includes(manifest.format) || !windows.length)) throw new Error('GFB format 4 requires a v4 window manifest');
   if (bytecodeFormat === 6 && (manifest.format !== INTEGER_FORMAT || !signals.some(item => item.kind === 'true-for'))) throw new Error('GFB format 6 requires a v4 true_for manifest');
-  if (windows.length && bytecodeFormat !== 4) throw new Error('window manifest requires GFB format 4');
+  if (windows.length && ![4,30].includes(bytecodeFormat)) throw new Error('window manifest requires GFB format 4 or 30');
   unique(inputs.map(item => item.name), 'input');
   unique(outputs.map(item => item.name), 'output');
   unique([...inputs, ...outputs].map(item => item.name), 'port');
@@ -851,7 +863,7 @@ function validateManifest(input, { acceptSettings = false, bytecodeFormat = null
   for (const objective of objectives) {
     name(objective.name, 'objective.name');
     if (objective.binding !== 'native-temperature-percent-v1') throw new Error(`objective ${objective.name} has unsupported binding`);
-    if (bytecodeFormat !== 7) throw new Error(`objective ${objective.name} requires verified GFB7 bytecode`);
+    if (![7,30].includes(bytecodeFormat)) throw new Error(`objective ${objective.name} requires verified PID bytecode`);
     const sensor = sensorByName.get(objective.measure);
     if (!sensor || sensor.type !== 'Temperature' || sensor.canonicalUnit !== 'K') throw new Error(`objective ${objective.name} requires a canonical Temperature measure`);
     const config = configs.find(item => item.name === objective.target);
@@ -1143,7 +1155,7 @@ export function sensorFaultCode(reading) {
 function inputValue(value, inputType, label) { return typedValue(value, inputType, label); }
 
 function verifySourceBoundContext(artifact, compiledBytes, manifest, bytecodeFormat, hardwareProfiles) {
-  if (![11, 12, 29].includes(bytecodeFormat)
+  if (![11, 12, 29, 30].includes(bytecodeFormat)
     && artifact.sourceClosure === undefined && manifest?.sensorInstances === undefined) return;
   const { sourceDocument, sourceClosure } = artifact;
   if (!sourceDocument || typeof sourceDocument.text !== 'string'
@@ -1191,6 +1203,9 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
     bytecodeFormat = view.getUint16(14, true);
   }
   let inputTableBytes = compiledBytes;
+  if (bytecodeFormat === UNIFIED_VERSION && (compiledBytes[6] & FEATURES.outputBudget || manifest?.rollingOutput)) {
+    throw new Error('GFB30 applied budget requires a physical bank owner');
+  }
   if (bytecodeFormat === 29 || manifest?.format === ROLLING_OUTPUT_FORMAT || rollingOwner) {
     if (bytecodeFormat !== 29 || manifest?.format !== ROLLING_OUTPUT_FORMAT || !rollingOwner) {
       throw new Error('GFB29 proposals require a bound rolling output owner');
@@ -1211,7 +1226,7 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
     checkedManifest.outputRunId = options.outputRunId;
   } else if (options.outputObservationProvider !== undefined || options.outputRunId !== undefined) throw new Error('output observation provider requires control-v22');
   checkedManifest.legacyAdmission = validateLegacyAdmission({ bytes: compiledBytes, manifest: checkedManifest.manifest });
-  if ((checkedManifest.lifecycle !== null) !== (compiledBytes.byteLength >= 6 && new DataView(compiledBytes.buffer, compiledBytes.byteOffset, compiledBytes.byteLength).getUint16(4, true) === 22)) {
+  if (bytecodeFormat !== 30 && (checkedManifest.lifecycle !== null) !== (compiledBytes.byteLength >= 6 && new DataView(compiledBytes.buffer, compiledBytes.byteOffset, compiledBytes.byteLength).getUint16(4, true) === 22)) {
     throw new Error('manifest lifecycle metadata must match GFB22 bytecode');
   }
   if (checkedManifest.lifecycle && !options.restart) throw new Error('restart initialization is required for a lifecycle control');
@@ -1571,12 +1586,11 @@ export class ControlRuntime {
     if (this.#hasContext && contextFacts === undefined) throw new Error('context facts are required');
     if (!this.#hasContext && contextFacts !== undefined) throw new Error('context facts require context bytecode');
     if (this.#hasContext) {
-      if (this.manifest.format === NATURAL_WEEKDAY_FORMAT && contextFacts.scheduledDates === undefined) {
+      if ((this.manifest.format === NATURAL_WEEKDAY_FORMAT || this.manifest.format === UNIFIED_FORMAT && this.manifest.schedules.some(s=>['solar','tide'].includes(s.kind) && s.day)) && contextFacts.scheduledDates === undefined) {
         contextFacts = { ...contextFacts, scheduledDates: naturalScheduledDateFacts(contextFacts, this.manifest.schedules) };
       }
-      const localDateConditions = this.manifest.format === WEEKDAY_CONDITION_FORMAT
-        ? this.manifest.weekdayConditions
-        : this.manifest.calendarConditions?.filter(item => item.timezone !== 'UTC');
+      const localDateConditions = [...(this.manifest.weekdayConditions ?? []),
+        ...(this.manifest.calendarConditions ?? []).filter(item => item.timezone !== 'UTC')];
       if (localDateConditions?.length) {
         contextFacts = { ...contextFacts, weekdayConditions: localDateConditions.map(({ site, timezone }) => ({ site, timezone })) };
       }

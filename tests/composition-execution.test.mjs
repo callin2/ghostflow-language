@@ -121,9 +121,10 @@ control CounterPair {
   assert.throws(() => restoreArtifactSourceMap(map, artifact.bytes, { manifest: wrongBinding }), /manifest.*canonical source/);
 });
 
-test('public compiler executes pinned Relay connections with exact source closure', async () => {
-  const source = root('instance east: Relay; connect east.start <- start; connect pump <- east.pump;');
+for (const prefix of ['', '<!-- ghostflow:gfb30 -->\n']) test(`public compiler executes pinned Relay connections with exact source closure (${prefix ? 'GFB30' : 'legacy'})`, async () => {
+  const source = prefix + root('instance east: Relay; connect east.start <- start; connect pump <- east.pump;');
   const actual = await compileSource(source, { filename: 'farm.ghost.md', sourceClosure: closure });
+  if (prefix) assert.equal(actual.bytes[4], 30);
   const expected = await compileSource(doc('control Farm { input start: Bool; output pump: Bool; pump <- start |> recover(false); }'), { filename: 'farm.ghost.md' });
   assert.notDeepEqual(actual.bytes, expected.bytes, 'instance inputs retain private acquisition rails');
   const canonicalReplay = await compileSource(source, { filename: 'farm.ghost.md', sourceClosure: closure });
