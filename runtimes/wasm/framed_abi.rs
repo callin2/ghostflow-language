@@ -581,7 +581,9 @@ pub unsafe extern "C" fn gf_frame_activate_bank_context(
     owner: *const crate::rolling_output_abi::RollingOutputHandle,
     resource_id: u32,
 ) -> i32 {
-    let Some(owner) = owner.as_ref() else { return 0 };
+    let Some(owner) = owner.as_ref() else {
+        return 0;
+    };
     activate_context(handle, ptr, len, Some((&owner.owner, resource_id)))
 }
 
@@ -601,13 +603,15 @@ unsafe fn activate_context(
     };
     let state = std::mem::replace(&mut h.state, FramedState::Configuring(Runtime::new(1)));
     match state {
-        FramedState::Configuring(mut runtime) => match runtime.activate_bound_context(&profile, binding) {
-            Ok(()) => h.activate_driver(runtime),
-            Err(error) => {
-                h.state = FramedState::Configuring(runtime);
-                h.failure(error.to_string())
+        FramedState::Configuring(mut runtime) => {
+            match runtime.activate_bound_context(&profile, binding) {
+                Ok(()) => h.activate_driver(runtime),
+                Err(error) => {
+                    h.state = FramedState::Configuring(runtime);
+                    h.failure(error.to_string())
+                }
             }
-        },
+        }
         FramedState::Active(driver) => {
             h.state = FramedState::Active(driver);
             h.failure("framed runtime is already active")
