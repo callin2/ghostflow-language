@@ -751,6 +751,7 @@ Una cobertura insuficiente y los datos mal formados nunca conducen a una nueva a
 - `gap` es una política de observación del reloj. No acorta la cobertura de datos ni descarta un Range abierto como si fuera un pulso.
 - Una vez admitido, un temporizador conserva su plazo monotónico fijo aunque se pierda la confianza en la hora de pared o esta se corrija.
 - Los puntos de control conservan las identidades consumidas para la deduplicación al reiniciar y nunca reanudan un temporizador admitido. Solo una ocurrencia abierta no consumida puede admitir un intervalo parcial.
+- En los Range civiles fijos, la última fecha local de inicio consumida cierra todas las anteriores, incluso tras atrasar el reloj o reiniciar. En esa fecha se distinguen cada inicio y cada repetición de hora. Así se limita el historial sin perder un segundo inicio el mismo día. Leer el reloj o un plan futuro no adelanta la fecha.
 
 **Por qué:** el intervalo vigente después de medianoche puede provenir del plan de ayer. Mantener la conversión IANA del host separada de la validación de datos y la admisión en Rust permite que las ocurrencias validadas se ejecuten con la misma semántica de Range. Este contrato admite la simulación determinista de GhostFlow compilado. No define el cumplimiento normativo de semáforos en vías públicas ni valida el control físico.
 

@@ -8,6 +8,10 @@ Daily and DailySlots runtimes can now export and restore exact-Program terminal 
 
 ## Unreleased
 
+### 2026-12-17 — Bounded fixed civil Range history (Reference §3)
+
+Daily operation no longer fills the terminal ledger. GFES7 stores the latest consumed local start date and separate slot/fold masks. Valid GFES2 lists are imported, including full 64-entry records. Earlier dates stay closed after restart or rewind. Older runtimes reject GFES7; bytecode and runtime ABI are unchanged. `tests/civil-range-runtime.test.mjs` compares native and WASM execution across 400 days.
+
 ### 2026-12-17 — Unified control target (Reference §1)
 
 `<!-- ghostflow:gfb30 -->` selects one GFB1 version 30 program for settings, schedules and control. The simulator and native runner can now replay the same typed clock, setting edits and logical inputs. Unknown or repeated target directives fail compilation. Signed unified programs require matching execution semantics, ABI and features; a different compiler build alone does not reject them.

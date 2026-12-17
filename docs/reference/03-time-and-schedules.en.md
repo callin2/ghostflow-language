@@ -748,6 +748,7 @@ Insufficient coverage and malformed facts never lead to new admission. A failed 
 - `gap` is a clock-observation policy. It does not shorten fact coverage, and it does not discard an open Range as if it were a pulse.
 - Once admitted, a timer keeps its fixed monotonic deadline across loss of wall trust or wall correction.
 - Checkpoints keep consumed identities for restart deduplication and never resume an admitted timer. Only an unconsumed open occurrence may admit a partial interval.
+- For fixed civil Ranges, the latest consumed local start date closes all earlier dates, even after a clock rewind or restart. On that date each start slot and repeated-time fold remains distinct. This bounds history without losing a second start on the same day. Only consumption advances the date, not a clock reading or a future fact.
 
 **Why:** The interval that is current after midnight may come from yesterday's plan. Keeping host IANA conversion separate from Rust fact validation and admission lets validated occurrences run with the same Range semantics. This contract supports deterministic simulation of compiled GhostFlow. It does not define public-road signal compliance and does not validate physical control.
 

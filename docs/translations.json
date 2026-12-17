@@ -2423,31 +2423,31 @@
       "files": {
         "en": {
           "path": "docs/reference/03-time-and-schedules.en.md",
-          "sha256": "fac6b60e74f9720f59ca7486bdfc25f83a371010f5cd538f9705726a0c1e40f4"
+          "sha256": "7dc388be7cd058c7ec776bc3f10e4edcbb3b3b6dffbfb3b806adf148e90c2820"
         },
         "ko": {
           "path": "docs/reference/03-time-and-schedules.md",
-          "sha256": "f17905e728476ff1c548dd769ec7432d56dad69b95f765ae712b10d6d338b3a9",
+          "sha256": "f9faa5552743fd78b2d882b29ca0303736080b73df8df34a35310b58e854f4d0",
           "from": "en",
-          "sourceSha256": "fac6b60e74f9720f59ca7486bdfc25f83a371010f5cd538f9705726a0c1e40f4"
+          "sourceSha256": "7dc388be7cd058c7ec776bc3f10e4edcbb3b3b6dffbfb3b806adf148e90c2820"
         },
         "zh": {
           "path": "docs/reference/03-time-and-schedules.zh.md",
-          "sha256": "dbc2743b78b0a2dc05f54c9ed4fb5f801d86a012cb9daec892f8e80338fa8305",
+          "sha256": "2255d46bccb7c2f35a15d63b9e34bfcd690c96198e62d6b15d9c9baa8af9279c",
           "from": "en",
-          "sourceSha256": "fac6b60e74f9720f59ca7486bdfc25f83a371010f5cd538f9705726a0c1e40f4"
+          "sourceSha256": "7dc388be7cd058c7ec776bc3f10e4edcbb3b3b6dffbfb3b806adf148e90c2820"
         },
         "es": {
           "path": "docs/reference/03-time-and-schedules.es.md",
-          "sha256": "c13afbae7116bb18c0a89f2e6a1823f1ba7087fa88ad73fa13631b120fa0fa95",
+          "sha256": "8250b56adb38ce36f392882037e82dc262f05146ee0c3ea6d8bb251602d116ef",
           "from": "en",
-          "sourceSha256": "fac6b60e74f9720f59ca7486bdfc25f83a371010f5cd538f9705726a0c1e40f4"
+          "sourceSha256": "7dc388be7cd058c7ec776bc3f10e4edcbb3b3b6dffbfb3b806adf148e90c2820"
         },
         "ja": {
           "path": "docs/reference/03-time-and-schedules.ja.md",
-          "sha256": "97cce7cabc366428f529bbc4f2f9b4b0dd09b782d5d5f8028b93852082cc5712",
+          "sha256": "205d43616a18f5bf5427e2dee066e8d85d8b4af8b6df732bed36e044bb9f3b46",
           "from": "en",
-          "sourceSha256": "fac6b60e74f9720f59ca7486bdfc25f83a371010f5cd538f9705726a0c1e40f4"
+          "sourceSha256": "7dc388be7cd058c7ec776bc3f10e4edcbb3b3b6dffbfb3b806adf148e90c2820"
         }
       }
     },
@@ -3508,13 +3508,13 @@
       "files": {
         "en": {
           "path": "CHANGELOG.md",
-          "sha256": "5a55b9521f7c74e0ea9e8b5be02347a5707160b3327cb6381e9ae5c557f8f9b2"
+          "sha256": "9eb25067334ee45eff6afce97b4e676ad28d45b3eef905a9cc82473f58e534de"
         },
         "ko": {
           "path": "CHANGELOG.ko.md",
-          "sha256": "e7ca205a581d9b72c23a63e69dfe79f9fd90c9d7ccd24929f5e88a625d93cf7b",
+          "sha256": "15ef246f126622283ce9e56f1fa3480bf3f1adc779b94ec0836b2e56ac765650",
           "from": "en",
-          "sourceSha256": "5a55b9521f7c74e0ea9e8b5be02347a5707160b3327cb6381e9ae5c557f8f9b2"
+          "sourceSha256": "9eb25067334ee45eff6afce97b4e676ad28d45b3eef905a9cc82473f58e534de"
         }
       }
     },

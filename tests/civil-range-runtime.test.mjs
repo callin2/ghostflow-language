@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { crc32 } from 'node:zlib';
+import { FileLedger } from '../runtimes/node/ledger.mjs';
 import { encode } from '@toon-format/toon';
 import { compileSource, writeArtifact } from '../tools/toolchain.mjs';
 import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
@@ -70,15 +72,16 @@ function timed(artifact, walls) {
   const schedules = evidence(artifact, Math.min(...walls) - 2 * DAY, Math.max(...walls) + 2 * DAY);
   return walls.map((wall, index) => frame(index, wall - walls[0], wall, schedules));
 }
-async function parity(artifact, frames, { ghostsim = true, checkpoint, bootEpoch = 1, save } = {}) {
+async function parity(artifact, frames, { ghostsim = true, checkpoint, bootEpoch = 1, save, terminalCapacity = activation.terminalCapacity } = {}) {
   const directory = save ?? fs.mkdtempSync(path.join(os.tmpdir(), 'civil-range-541-'));
   fs.mkdirSync(directory, { recursive: true });
-  const runtime = await ControlRuntime.instantiateFramed(wasm, artifact, { context: { ...activation, bootEpoch } });
+  const context = { ...activation, bootEpoch, terminalCapacity };
+  const runtime = await ControlRuntime.instantiateFramed(wasm, artifact, { context });
   const artifactPath = path.join(directory, 'program.gfb');
   try {
     writeArtifact(artifact, artifactPath);
     if (checkpoint) runtime.restoreContextCheckpoint(Buffer.from(checkpoint, 'hex'));
-    const tape = { profile: 'context-settings-civil-v1', activation: { ...activation, bootEpoch }, ...(checkpoint ? { checkpoint } : {}), steps: frames };
+    const tape = { profile: 'context-settings-civil-v1', activation: context, ...(checkpoint ? { checkpoint } : {}), steps: frames };
     const tapePath = path.join(directory, 'tape.json');
     fs.writeFileSync(tapePath, JSON.stringify(tape));
     const native = spawnSync(path.join(root, 'target/release/examples/context_tape'), [artifactPath, tapePath],
@@ -118,6 +121,74 @@ async function parity(artifact, frames, { ghostsim = true, checkpoint, bootEpoch
   }
 }
 const outputs = rows => rows.map(row => row.outcome.trace.safe);
+
+test('GFB30 Seoul: bounded 400-day history, legacy 64-key restart, rewind and missed days', async () => {
+  const a = await compile('<!-- ghostflow:gfb30 -->\n' + rangeSource());
+  const start = seoul('2026-10-11T23:00:00'), site = a.manifest.schedules[0].site;
+  const options = { ghostsim: false, terminalCapacity: 64 };
+  const at = (day, scan = day, boot = 1) => {
+    const wall = start + day * DAY;
+    return frame(scan, scan * DAY, wall, [{ site, coverageStartMs: wall - 7*HOUR, coverageEndMs: wall+1,
+      provider: null, calendar: null, rows: [row(20737+day, 1320, wall-HOUR)] }], true, boot);
+  };
+  const rows = await parity(a, Array.from({length:400}, (_, i) => at(i)), options);
+  for (const [i, result] of rows.entries()) {
+    assert.ok(result.accepted && result.outcome.trace.safe.pump, `day ${i+1}`);
+    assert.equal(result.checkpoint.length, rows[0].checkpoint.length);
+    assert.deepEqual(result.outcome.trace.contextTrace.filter(r=>r.decision==='Due').map(r=>r.occurrenceId), [`${site}:${20737+i}:1:0`]);
+  }
+  const restart = async (checkpoint, days) => parity(a, days.map((day,i)=>at(day,i,2)), {...options, checkpoint, bootEpoch:2});
+  const later = await restart(rows.at(-1).checkpoint, [0,62,63,64,65,399,410,0,410,411]);
+  assert.deepEqual(outputs(later).map(o=>o.pump), [false,false,false,false,false,false,true,false,false,true]);
+
+  // Rebuild the old GFES2 payload inside the same program-bound GFCX envelope.
+  const saved = Buffer.from(rows[63].checkpoint,'hex');
+  const pos = saved.indexOf(Buffer.from('GFES\x07GFRG\x01'));
+  assert.equal(saved.readUInt32LE(pos-4),62);
+  const legacy = Buffer.concat([Buffer.from('GFES\x02GFRG\x01\x40\x00'), ...Array.from({length:64}, (_,i)=>{
+    const id = Buffer.from(`${site}:${20737+i}:1:0`);
+    return Buffer.concat([Buffer.from([id.length,0]),id]);
+  })]);
+  const old = Buffer.concat([saved.subarray(0,pos),legacy,Buffer.alloc(4)]);
+  old.writeUInt32LE(legacy.length,pos-4);
+  old.writeUInt32LE(crc32(old.subarray(0,-4)),old.length-4);
+  const imported = await restart(old.toString('hex'), [0,63,64,65]);
+  assert.deepEqual(outputs(imported).map(o=>o.pump), [false,false,true,true]);
+  assert.equal(imported[0].checkpoint, rows[63].checkpoint);
+  for (const [bytes,offset] of [[saved,pos+14],[saved,pos+30],[old,pos+14]]) {
+    const bad = Buffer.from(bytes); bad[offset] = 2;
+    bad.writeUInt32LE(crc32(bad.subarray(0,-4)),bad.length-4);
+    await assert.rejects(restart(bad.toString('hex'), [64]), /checkpoint|Range/i);
+  }
+});
+
+test('civil Range: durable first slot survives failed second save, retry and fresh boot', async t => {
+  const a = await compile('<!-- ghostflow:gfb30 -->\n' + rangeSource({selected:'[06:15, 22:00]', duration:'30min'}));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'civil-store-'));
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
+  const ledger = new FileLedger(path.join(dir, 'checkpoint'));
+  const morning = seoul('2026-12-31T06:15:00'), night = seoul('2026-12-31T22:00:00');
+  const schedules = evidence(a, morning-HOUR, night+DAY);
+  const options = {ghostsim:false,terminalCapacity:64};
+  const rows = await parity(a, [frame(0,0,morning,schedules), frame(1,night-morning,night,schedules)], options);
+  assert.deepEqual(outputs(rows).map(o=>o.pump),[true,true]);
+  const [first,second] = rows.map(r=>Buffer.from(r.checkpoint,'hex'));
+  await ledger.persist(first);
+  // A competing writer must not replace the last durable state. Hosts may
+  // publish a proposed output only after the checkpoint has been committed.
+  const writing = ledger.persist(first);
+  await assert.rejects(new FileLedger(ledger.filename).persist(second), /writer is busy/);
+  await writing;
+  assert.deepEqual(await ledger.read(),first);
+  const retry = await parity(a, [frame(0,0,morning+1,schedules,true,2), frame(1,night-morning,night+1,schedules,true,2)],
+    {...options,bootEpoch:2,checkpoint:(await ledger.read()).toString('hex')});
+  assert.deepEqual(outputs(retry).map(o=>o.pump),[false,true]);
+  assert.equal(retry[1].checkpoint,rows[1].checkpoint);
+  await ledger.persist(second);
+  const restored = await parity(a, [morning,night,morning+DAY].map((wall,i)=>frame(i,i*DAY,wall,schedules,true,3)),
+    {...options,bootEpoch:3,checkpoint:(await ledger.read()).toString('hex')});
+  assert.deepEqual(outputs(restored).map(o=>o.pump),[false,false,true]);
+});
 
 test('GFB22 lifecycle wraps GFB21 IANA Range without changing schedule semantics', async t => {
   const source = rangeSource().replace('control PlannedWatering {', `control PlannedWatering {
