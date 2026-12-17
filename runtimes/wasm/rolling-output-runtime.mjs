@@ -30,7 +30,7 @@ export class RollingOutputRuntime {
   #writing = false;
 
   static async open(wasmBytes, source, {
-    binding, bootEpoch, clock, store, maxIntervals, filename, hardwareProfiles, expectedBytecodeSha256,
+    binding, bootEpoch, clock, store, maxIntervals, filename, hardwareProfiles, expectedBytecodeSha256, runtimeAbi, bytecode,
   }) {
     const artifact = await compileSource(source, { filename, hardwareProfiles });
     const { manifest } = artifact;
@@ -39,7 +39,13 @@ export class RollingOutputRuntime {
     }
     const { resource, output, resourceId } = binding;
     const policy = manifest.rollingOutput;
-    if (manifest.format !== 'GhostFlow/control-v29' || !policy
+    const bank = manifest.format === 'GhostFlow/control-v30';
+    if (bank && (runtimeAbi !== 'GhostFlow/unified-budget-v1' || output !== 'all_outputs' || policy?.stage !== 'applied'
+        || !(artifact.bytes[6] & 4))) throw new Error('GFB30 requires unified-budget-v1 and applied all_outputs');
+    if (bytecode !== undefined) {
+      if (!(bytecode instanceof Uint8Array) || sha256Hex(bytecode) !== manifest.bytecodeSha256) throw new Error('bank bytecode mismatch');
+    }
+    if ((!bank && manifest.format !== 'GhostFlow/control-v29') || !policy
       || !Number.isInteger(resourceId) || resourceId < 1 || resourceId > 0xffff_ffff
       || policy.resource !== resource || policy.output !== output) {
       throw new Error('rolling output requires a verified Bool resource and output binding');
@@ -73,7 +79,7 @@ export class RollingOutputRuntime {
       if (size) wasm.gf_dealloc(ptr, size);
     }
     if (!handle) throw new Error('rolling output checkpoint does not match the installed policy');
-    const runtime = new RollingOutputRuntime(wasm, handle, store, clock, saved, artifact, binary, hardwareProfiles, { resource, output, resourceId }, creation);
+    const runtime = new RollingOutputRuntime(wasm, handle, store, clock, saved, bytecode ? {...artifact, bytes:Uint8Array.from(bytecode)} : artifact, binary, hardwareProfiles, { resource, output, resourceId }, creation);
     try {
       if (saved === null) await runtime.#commit();
       return runtime;
@@ -84,25 +90,27 @@ export class RollingOutputRuntime {
   }
 
   /** Open a disposable proposal scanner for verified package admission. */
-  static async createValidationRuntime(wasmBytes, bytecode, { manifest, sourceMap }, { hardwareProfiles, capabilities } = {}) {
+  static async createValidationRuntime(wasmBytes, bytecode, { manifest, sourceMap }, { hardwareProfiles, capabilities, runtimeAbi, context } = {}) {
     const policy = manifest?.rollingOutput;
     const document = sourceMap?.sourceDocument;
-    if (manifest?.format !== 'GhostFlow/control-v29' || !policy
+    const bank = manifest?.format === 'GhostFlow/control-v30';
+    if ((!bank && manifest?.format !== 'GhostFlow/control-v29') || !policy
       || typeof document?.text !== 'string' || typeof document.filename !== 'string'
       || sha256Hex(bytecode) !== manifest.bytecodeSha256) {
       throw new Error('GFB29 validation requires its verified package artifacts');
     }
     const owner = await this.open(wasmBytes, document.text, {
-      filename: document.filename, hardwareProfiles, expectedBytecodeSha256: manifest.bytecodeSha256,
+      filename: document.filename, hardwareProfiles, expectedBytecodeSha256: manifest.bytecodeSha256, runtimeAbi, bytecode,
       binding: { resource: policy.resource, output: policy.output, resourceId: 1 },
       bootEpoch: 1, clock: () => 0, maxIntervals: 1,
       store: { read: async () => null, commit: async () => true },
     });
     try {
+      if (bank && canonicalJson(owner.#artifact.manifest) !== canonicalJson(manifest)) throw new Error('GFB30 validation manifest mismatch');
       if (canonicalJson(owner.policy) !== canonicalJson(policy)) {
         throw new Error('GFB29 validation policy differs from the verified program');
       }
-      return await owner.createControlRuntime({ capabilities });
+      return await owner.createControlRuntime({ capabilities, ...(bank ? {context:context ?? {bootEpoch:1,terminalCapacity:64,bindings:[]}} : {}) });
     } finally {
       owner.dispose();
     }
@@ -172,6 +180,10 @@ export class RollingOutputRuntime {
     this.#requireReady();
     return ControlRuntime.instantiateRollingProposals(this.#wasmBytes, this.#artifact, {
       wasm: this.#wasm,
+      activateBank: (runtime, context) => {
+        this.#requireReady();
+        runtime.activateBankContext(context, this.#handle, this.#binding.resourceId);
+      },
       load: (runtime, bytes) => {
         this.#requireReady();
         runtime.loadRollingProposals(bytes, this.#handle, this.#binding);

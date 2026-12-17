@@ -569,6 +569,28 @@ pub unsafe extern "C" fn gf_frame_activate_context(
     ptr: *const u8,
     len: usize,
 ) -> i32 {
+    activate_context(handle, ptr, len, None)
+}
+
+/// The owner stays on the host; the VM only evaluates proposals.
+#[no_mangle]
+pub unsafe extern "C" fn gf_frame_activate_bank_context(
+    handle: *mut FramedHandle,
+    ptr: *const u8,
+    len: usize,
+    owner: *const crate::rolling_output_abi::RollingOutputHandle,
+    resource_id: u32,
+) -> i32 {
+    let Some(owner) = owner.as_ref() else { return 0 };
+    activate_context(handle, ptr, len, Some((&owner.owner, resource_id)))
+}
+
+unsafe fn activate_context(
+    handle: *mut FramedHandle,
+    ptr: *const u8,
+    len: usize,
+    binding: Option<(&ghostflow_core::accounting::RollingOutputOwner, u32)>,
+) -> i32 {
     let Some(h) = handle.as_mut() else { return 0 };
     if !h.restart_ready() {
         return h.failure("restart lifecycle initialization is required before activation");
@@ -579,7 +601,7 @@ pub unsafe extern "C" fn gf_frame_activate_context(
     };
     let state = std::mem::replace(&mut h.state, FramedState::Configuring(Runtime::new(1)));
     match state {
-        FramedState::Configuring(mut runtime) => match runtime.activate_with_context(&profile) {
+        FramedState::Configuring(mut runtime) => match runtime.activate_bound_context(&profile, binding) {
             Ok(()) => h.activate_driver(runtime),
             Err(error) => {
                 h.state = FramedState::Configuring(runtime);

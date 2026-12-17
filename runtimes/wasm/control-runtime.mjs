@@ -275,7 +275,7 @@ function validateCanonicalUnit(item, label) {
 function validateContextManifest(input, bytecodeFormat) {
   const manifest = record(input, 'manifest');
   keys(manifest, ['format','name','inputs','outputs','sensors','schedules','timers','signals','configs','bytecodeSha256'],
-    ['providers','calendars','naturalConditions','calendarConditions','weekdayConditions','accounting','resources','objectives','adaptSettings','lifecycle','legacyAdmission','requiredRuntimeFeatures','sensorInstances','monitoring',...(bytecodeFormat===30?['outputObservations']:[])], 'manifest');
+    ['providers','calendars','naturalConditions','calendarConditions','weekdayConditions','accounting','resources','objectives','adaptSettings','lifecycle','legacyAdmission','requiredRuntimeFeatures','sensorInstances','monitoring',...(bytecodeFormat===30?['outputObservations','rollingOutput']:[])], 'manifest');
   if (bytecodeFormat === 30) validateOutputObservationsManifest(manifest, bytecodeFormat);
   validateRequiredRuntimeFeatures(manifest);
   const lifecycle = validateLifecycleManifest(manifest);
@@ -644,7 +644,7 @@ function validateManifest(input, { acceptSettings = false, bytecodeFormat = null
   if ((Object.hasOwn(manifest, 'adaptPolicy') || Object.hasOwn(manifest, 'strategies')) && capabilities === undefined) {
     throw new Error('adapt strategy activation requires a capability-aware host; ControlRuntime cannot activate this manifest');
   }
-  keys(manifest, ['format', 'name', 'inputs', 'outputs', 'sensors', 'schedules', 'timers', 'signals', 'configs', 'bytecodeSha256'], ['adaptPolicy', 'strategies', 'objectives', 'resources', 'sensorInstances', 'lifecycle','legacyAdmission', 'outputObservations', 'requiredRuntimeFeatures', 'localConstraints', 'accounting', 'monitoring', ...(bytecodeFormat === 29 ? ['rollingOutput'] : [])], 'manifest');
+  keys(manifest, ['format', 'name', 'inputs', 'outputs', 'sensors', 'schedules', 'timers', 'signals', 'configs', 'bytecodeSha256'], ['adaptPolicy', 'strategies', 'objectives', 'resources', 'sensorInstances', 'lifecycle','legacyAdmission', 'outputObservations', 'requiredRuntimeFeatures', 'localConstraints', 'accounting', 'monitoring', ...([29,30].includes(bytecodeFormat) ? ['rollingOutput'] : [])], 'manifest');
   validateRequiredRuntimeFeatures(manifest);
   const outputObservations = validateOutputObservationsManifest(manifest, bytecodeFormat);
   const lifecycle = validateLifecycleManifest(manifest);
@@ -1203,10 +1203,11 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
     bytecodeFormat = view.getUint16(14, true);
   }
   let inputTableBytes = compiledBytes;
-  if (bytecodeFormat === UNIFIED_VERSION && (compiledBytes[6] & FEATURES.outputBudget || manifest?.rollingOutput)) {
-    throw new Error('GFB30 applied budget requires a physical bank owner');
-  }
-  if (bytecodeFormat === 29 || manifest?.format === ROLLING_OUTPUT_FORMAT || rollingOwner) {
+  const bank = bytecodeFormat === UNIFIED_VERSION && Boolean(compiledBytes[6] & FEATURES.outputBudget);
+  if (bank || bytecodeFormat === UNIFIED_VERSION && (manifest?.rollingOutput || rollingOwner)) {
+    if (!bank || manifest?.rollingOutput?.output !== 'all_outputs' || !rollingOwner?.activateBank)
+      throw new Error('GFB30 applied budget requires a bound bank owner');
+  } else if (bytecodeFormat === 29 || manifest?.format === ROLLING_OUTPUT_FORMAT || rollingOwner) {
     if (bytecodeFormat !== 29 || manifest?.format !== ROLLING_OUTPUT_FORMAT || !rollingOwner) {
       throw new Error('GFB29 proposals require a bound rolling output owner');
     }
@@ -1306,7 +1307,7 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
   const signals = new Map();
   const afterEvents = new Map();
   try {
-    if (rollingOwner) rollingOwner.load(runtime, compiledBytes);
+    if (rollingOwner && !bank) rollingOwner.load(runtime, compiledBytes);
     else runtime.load(compiledBytes);
     if (options.instructionWitnesses) runtime.enableInstructionWitnesses();
     const declaredPercentRange = validateRequiredRuntimeFeatures(checkedManifest.manifest).includes('percent-range-v1');
@@ -1334,7 +1335,8 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
     if (suppliedCapabilities !== undefined) for (const sensor of [...checkedManifest.manifest.sensors, ...(checkedManifest.manifest.sensorInstances ?? [])]) {
       if (presentSensors.has(sensor.sourceSensor ?? sensor.name)) runtime.addCapability('sensor', sensor.name, sensor.type === 'Bool' ? 'bool' : sensor.type === 'Int' ? 'int' : 'number');
     }
-    if (hasContext) runtime.activateContext(options.context);
+    if (bank) rollingOwner.activateBank(runtime, options.context);
+    else if (hasContext) runtime.activateContext(options.context);
     else if (hasSchedules) runtime.activateSchedules(options.schedule);
     else if (hasSolar) runtime.activateSolar(options.solar);
     else if (temporal) runtime.activateTemporal(temporal); else runtime.activate();
