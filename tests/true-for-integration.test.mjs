@@ -50,7 +50,10 @@ test('true_for literate artifact declares certified interval bindings and a Bool
   assert.equal(artifact.manifest.timers.length, 0, 'certificates are not scan timers');
 });
 
-for (const prefix of ['', '<!-- ghostflow:gfb30 -->\n']) test(`true_for public runtime uses explicit Driver intervals and reaches the exact duration boundary ${prefix?'GFB30':'GFB6'}`, async t => {
+test('true_for public runtime uses explicit Driver intervals and reaches the exact duration boundary', t => checkBoundary(t, ''));
+test('GFB30 true_for reaches the exact Driver interval boundary', t => checkBoundary(t, '<!-- ghostflow:gfb30 -->\n'));
+
+async function checkBoundary(t, prefix) {
   const artifact = await compile(prefix);
   const expected = descriptor(artifact);
   assert.deepEqual(artifact.manifest.signals, [expected]);
@@ -67,7 +70,7 @@ for (const prefix of ['', '<!-- ghostflow:gfb30 -->\n']) test(`true_for public r
   }]);
   const absent = runtime.step({ nowMs: 300_001 });
   assert.equal(absent.vm.safe.alarm, false, 'clock-only tick supplies no measured interval');
-});
+}
 
 test('true_for point samples alone never satisfy certified duration', async t => {
   const artifact = await compile();

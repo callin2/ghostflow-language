@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { TextEncoder } from 'node:util';
 import vm from 'node:vm';
+import { FEATURES, UNIFIED_VERSION } from '../tools/runtime-features.mjs';
 import { compile, parse, tokenize } from '../tools/gfb1.mjs';
 
 const source = `(module browser_portable
@@ -20,11 +21,12 @@ test('GFB1 compiles in a browser-like VM realm without Buffer', () => {
     .replace('export function lowerExpression', 'function lowerExpression');
   const moduleSource = fs.readFileSync(modulePath, 'utf8').replace(
     "import { CompileError, lowerExpression } from './core-ir.mjs';", '')
+    .replace("import { FEATURES, UNIFIED_VERSION } from './runtime-features.mjs';", '')
     .replace(
     'export { tokenize, parse, compile, CompileError, lowerCoreModule, emitGfb };',
     'globalThis.__gfb1 = { tokenize, parse, compile, CompileError };',
   );
-  const context = vm.createContext({ TextEncoder, Uint8Array, DataView, Map, Set, Array, Object, JSON, Number, String, RegExp, Error });
+  const context = vm.createContext({ FEATURES, UNIFIED_VERSION, TextEncoder, Uint8Array, DataView, Map, Set, Array, Object, JSON, Number, String, RegExp, Error });
   vm.runInContext(`${irSource}\n${moduleSource}`, context, { filename: 'ghostflow-browser-vm/gfb1-bundle.mjs' });
   assert.equal(vm.runInContext('typeof Buffer', context), 'undefined');
   const browserBytes = vm.runInContext(`__gfb1.compile(__gfb1.parse(__gfb1.tokenize(${JSON.stringify(source)})))`, context);
