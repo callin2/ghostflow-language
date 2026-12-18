@@ -3,6 +3,14 @@
 
 # Titularidad del lenguaje GhostFlow
 
+## Antes de cualquier solución provisional, desvío o cambio de autenticación
+
+Antes de diseñar, revisar, modificar, configurar o desplegar cambios de seguridad o autenticación, lee las [reglas del programa y del acceso a la placa](https://github.com/callin2/farm_studio_system/blob/2305856cee1b275c03f0c9ed477f93f20b24336a/docs/design/PROGRAM-AUTH-TO-BE.ko.md) y el contrato y la implementación reales del proveedor. Si faltan o se contradicen, detente e informa. El original del agricultor es independiente de la conexión y las claves de la placa. Poseer un archivo no otorga control.
+
+**Toda solución provisional o desvío, incluso sin relación con la autenticación**, se rige por la sección 3 de las reglas enlazadas. Explica dónde se bloquea la vía normal, la solución definitiva y el alcance, los riesgos y las condiciones de retirada de la alternativa. **No la implementes, apliques ni ejecutes sin el permiso previo y explícito del propio usuario.** No bastan instrucciones generales ni la delegación de una demostración. Siguen vigentes las prohibiciones y los requisitos de autenticación.
+
+Antes de cualquier cambio de autenticación, explica con el formulario los efectos sobre original, permisos, cableado y operación en caso de reinicio o desconexión, sustitución por avería, varios invernaderos y uso antes de comprar. Obtén el **permiso previo y explícito del propio usuario (propietario)**. Incluye excepciones de desarrollo, recuperación, claves, firmas y cambios de conexión o almacenamiento que afecten al acceso o la confianza, como buscar por identificador del armario y clave pública. Sin permiso o fuera de su alcance, solo se permiten investigación de solo lectura y propuestas. Una instrucción general, una demostración o un despliegue automático no equivalen a permiso.
+
 ## Enrutamiento por ámbito de trabajo
 
 Los principios comunes de trabajo y su ámbito de aplicación siguen
