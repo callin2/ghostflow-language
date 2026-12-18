@@ -3,6 +3,12 @@
 
 # GhostFlow 언어 소유권
 
+## 인증 변경 전 필수 확인
+
+인증·보안 설계, 검토, 수정, 설정, 배포 전 [프로그램과 보드 권한 분리 기준](https://github.com/callin2/farm_studio_system/blob/e5b15920fc110c6432b0240b9acd25688054497f/docs/design/PROGRAM-AUTH-TO-BE.ko.md)과 제공자의 실제 규격·구현을 읽는다. 읽지 못하거나 지침이 충돌하면 멈추고 알린다. 농부의 원본은 연결·기기 키와 분리하고, 파일 소지로 조작을 허용하지 않는다.
+
+모든 인증 변경 전에 기준의 양식으로 **초기화·연결 삭제, 고장 교체, 여러 하우스, 보드 구매 전** 각각의 원본·권한·배선·운전 영향을 설명하고 **사용자(소유자) 본인의 명시적 사전 허락**을 받는다. 연결·저장 작업이라도 제어함 번호·공개키로 저장본을 찾는 조회 키 등 접근·신뢰 조건을 바꾸면 적용한다. 개발 예외·복구·키·서명도 포함한다. 허락 전이나 허락 범위 밖에서는 읽기 전용 조사와 제안만 한다. 일반 작업·시연 위임이나 자동 배포 절차는 허락이 아니다.
+
 ## 작업 범위 라우팅
 
 공통 작업 원칙과 적용 범위는 Farm Studio의 [WORK-GUIDANCE.ko.md](https://github.com/callin2/farm_studio_system/blob/dev/docs/WORK-GUIDANCE.ko.md)를 따른다. 이 저장소에서는 GhostFlow 문법·파서·타입·컴파일·VM·WASM 의미만 수정하고, Authoring·API·Simulator·Device의 소비자 동작은 해당 저장소에서 수정한다.

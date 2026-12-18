@@ -1,5 +1,11 @@
 # Contributing to GhostFlow
 
+## Before changing authentication
+
+Before security or authentication design, review, edits, configuration or deployment, read the [program and board access rules](https://github.com/callin2/farm_studio_system/blob/e5b15920fc110c6432b0240b9acd25688054497f/docs/design/PROGRAM-AUTH-TO-BE.ko.md) and the provider's actual contract and implementation. Stop and report missing or conflicting guidance. Keep farmers' source independent of board connections and keys. Possessing a file grants no control.
+
+Before **any** authentication change, use the linked form to explain effects on source, permissions, wiring and operation for reset/disconnection, failed board replacement, multiple greenhouses and use before purchase. Obtain **explicit prior permission from the user (owner) personally**. Include development exceptions, recovery, keys, signatures and connection or storage work affecting access or trust, such as changing lookup by cabinet ID and public key. Without permission or outside its scope, only read-only investigation and proposals are allowed. General instructions, demos and automatic deployment do not count.
+
 English · [한국어](CONTRIBUTING.ko.md)
 
 This guide is for coding agents and the people who review their work. It is an

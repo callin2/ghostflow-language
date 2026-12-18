@@ -3,6 +3,12 @@
 
 # 高效开发工作流
 
+## 更改认证之前
+
+在设计、审查、修改、配置或部署认证与安全相关内容之前，阅读[程序与控制板权限分离准则](https://github.com/callin2/farm_studio_system/blob/e5b15920fc110c6432b0240b9acd25688054497f/docs/design/PROGRAM-AUTH-TO-BE.ko.md)及提供方的实际规范与实现。无法读取或有冲突时停止并报告。农户的原稿独立于连接和控制板密钥。持有文件不代表拥有操作权限。
+
+任何认证变更前，须按表格逐项说明重置或删除连接、故障换板、多个温室、购买前四种情况下对原稿、权限、接线与运行的影响，并获得**用户（所有者）本人事先明确许可**。包括开发例外、恢复、密钥、签名以及影响访问或信任的连接与存储工作，例如更改按控制柜编号和公钥查询的条件。未获许可或超出范围时，仅可只读调查和提出建议。一般指令、委托演示和自动部署均不视为许可。
+
 本流程涵盖 GhostFlow 语言仓库中的四类工作：功能开发、缺陷修复、新增文档和更新文档。它使任务契约和验证保持聚焦。它不替代 `AGENTS.md` 或 [`VERIFICATION.md`](VERIFICATION.zh.md) 中的仓库策略。
 
 相关工作：[#348](https://github.com/callin2/ghostflow-language/issues/348) 以及共享的 [doc-index skill](https://github.com/callin2/doc-index/issues/2)。
