@@ -393,3 +393,5 @@ and typed logical ports through native and framed WASM. It then prepares
 effect-free replay from a verified package. The virtual binding revision
 identifies logical capabilities; it does not establish physical pin suitability
 or application. The existing plain Boolean replay profile remains unchanged.
+
+[Mobile W03 signed sample (Korean)](MOBILE-PACKAGE-EVIDENCE.ko.md)

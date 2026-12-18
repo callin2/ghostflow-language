@@ -359,3 +359,5 @@ revision과 다이제스트, 작성된 인스턴스 identity가 들어 있습니
 typed 논리 포트를 검사합니다. 그다음 검증된 패키지로부터 효과 없는 replay를 준비합니다. 가상
 바인딩 revision은 논리 capability를 식별할 뿐, 물리 핀의 적합성이나 적용을 확립하지
 않습니다. 기존의 일반 Boolean replay 프로필은 바뀌지 않습니다.
+
+[모바일 W03 서명 시험 자료](MOBILE-PACKAGE-EVIDENCE.ko.md)

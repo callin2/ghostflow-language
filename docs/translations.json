@@ -2248,31 +2248,31 @@
       "files": {
         "en": {
           "path": "docs/PORTABLE-PACKAGE.md",
-          "sha256": "8faff8eeb162e0ee3ca715075db8f16579c5ede27a4da85d744d6d88fb54a365"
+          "sha256": "b3d44be004181441ca7e78d7701573c79190c9ccd24d97765b9193a20c9d1a71"
         },
         "ko": {
           "path": "docs/PORTABLE-PACKAGE.ko.md",
-          "sha256": "91b0d69945af7b94d2472fbf192e0649c6b7d98107b72f6b81ea30fc337150fe",
+          "sha256": "18a1357fab943117f9ba1f502123bd13c1d134752c0b5a702e6ec05bc5b361e5",
           "from": "en",
-          "sourceSha256": "8faff8eeb162e0ee3ca715075db8f16579c5ede27a4da85d744d6d88fb54a365"
+          "sourceSha256": "b3d44be004181441ca7e78d7701573c79190c9ccd24d97765b9193a20c9d1a71"
         },
         "zh": {
           "path": "docs/PORTABLE-PACKAGE.zh.md",
-          "sha256": "2aaf9c25ae17f385c7c5950b2b0611a612709666a1cc828b5658f54dee09c96e",
+          "sha256": "4e0c1c71789f116094ad83c9a3d3d80df1aab6a5739ea2c02e56ede56269733a",
           "from": "en",
-          "sourceSha256": "8faff8eeb162e0ee3ca715075db8f16579c5ede27a4da85d744d6d88fb54a365"
+          "sourceSha256": "b3d44be004181441ca7e78d7701573c79190c9ccd24d97765b9193a20c9d1a71"
         },
         "es": {
           "path": "docs/PORTABLE-PACKAGE.es.md",
-          "sha256": "a9fac056a1ed3e2b26ee25133d580a88a16b86d153e401a359b8b46e48c49530",
+          "sha256": "fa329d3b6e6fe48114f228af9b0032d8370d020a30a342927145fc57b66964a9",
           "from": "en",
-          "sourceSha256": "8faff8eeb162e0ee3ca715075db8f16579c5ede27a4da85d744d6d88fb54a365"
+          "sourceSha256": "b3d44be004181441ca7e78d7701573c79190c9ccd24d97765b9193a20c9d1a71"
         },
         "ja": {
           "path": "docs/PORTABLE-PACKAGE.ja.md",
-          "sha256": "96783e866904116766d2bb9b2156e348e0bb44496df847618caa8f14ef3f258c",
+          "sha256": "dbb930b7a90262836eeaa2b2e37394eea8a04df5653a177516fccdee7485d7a4",
           "from": "en",
-          "sourceSha256": "8faff8eeb162e0ee3ca715075db8f16579c5ede27a4da85d744d6d88fb54a365"
+          "sourceSha256": "b3d44be004181441ca7e78d7701573c79190c9ccd24d97765b9193a20c9d1a71"
         }
       }
     },
@@ -5991,6 +5991,10 @@
     }
   ],
   "exclusions": [
+    {
+      "path": "docs/MOBILE-PACKAGE-EVIDENCE.ko.md",
+      "reason": "Single issued W03 fixture and decoded field evidence; exact bytes including LF, not a second normative reference."
+    },
     {
       "path": "tests/fixtures/explanation-short-circuit.ghost.md",
       "reason": "Canonical executable issue283 evaluated-path acceptance fixture, not reader documentation; identity is retained."

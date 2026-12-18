@@ -444,3 +444,5 @@ WASM con tramas. Después prepara una reproducción sin efectos a partir de un
 paquete verificado. La revisión de vinculación virtual identifica capacidades
 lógicas; no establece la idoneidad de los pines físicos ni su aplicación. El
 perfil existente de reproducción booleana simple no cambia.
+
+[Ejemplo firmado W03 para móviles (coreano)](MOBILE-PACKAGE-EVIDENCE.ko.md)
