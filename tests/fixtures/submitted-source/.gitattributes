@@ -1,0 +1,2 @@
+# Exact mixed-newline submission vectors: no platform checkout conversion.
+*.ghost.md -text whitespace=trailing-space,space-before-tab,cr-at-eol

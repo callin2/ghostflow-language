@@ -83,11 +83,20 @@ export async function compileSource(source, options = {}) {
   return compileSourceSync(source, options);
 }
 
+/** New package issuance: compile the exact submitted document, never a prepared replacement. */
+export async function compileSubmittedSource(source, options = {}) {
+  return runCompiler(source, options, true);
+}
+
 /** Deterministic core also used when verifying persisted artifacts. */
 export function compileSourceSync(source, options = {}) {
+  return runCompiler(source, options, false);
+}
+
+function runCompiler(source, options, submitted) {
   const telemetry = createCompilerTelemetry(options && typeof options === 'object' ? options.onTelemetry : undefined);
-  if (!telemetry) return compileSourceCore(source, options);
-  try { return compileSourceCore(source, options, telemetry); }
+  if (!telemetry) return compileSourceCore(source, options, telemetry, submitted);
+  try { return compileSourceCore(source, options, telemetry, submitted); }
   catch (error) { telemetry.diagnostics(error); throw error; }
   finally { telemetry.finish(); }
 }
@@ -106,10 +115,10 @@ function canonicalSourceInput(source, options) {
   return { source, filename, interactionSourceIdentity, legacyAdmission, hardwareDeclaration };
 }
 
-function compileSourceCore(source, options, telemetry) {
+function compileSourceCore(source, options, telemetry, submitted) {
   const input = canonicalSourceInput(source, options);
   const hardwarePlan = resolveHardwareProfiles(input.hardwareDeclaration, options.hardwareProfiles);
-  return compileLiterateCore(input, options, telemetry, hardwarePlan);
+  return compileLiterateCore(input, options, telemetry, hardwarePlan, submitted);
 }
 
 /** Reconstruct program provenance against exact bytes; this does not admit a hardware installation. */
@@ -126,10 +135,10 @@ export function replaySourceProvenance({ sourceDocument, bytes, sourceClosure })
     ...(replay.sourceClosure ? { sourceClosure: replay.sourceClosure } : {}) };
 }
 
-function compileLiterateCore({ source, filename, interactionSourceIdentity, legacyAdmission, hardwareDeclaration }, options, telemetry, hardwarePlan) {
+function compileLiterateCore({ source, filename, interactionSourceIdentity, legacyAdmission, hardwareDeclaration }, options, telemetry, hardwarePlan, submitted = false) {
   let extraction;
   telemetry?.phase('extract');
-  try { extraction = extractLiterate(source, { filename }); }
+  try { extraction = extractLiterate(source, { filename, requiredTarget: submitted ? String(UNIFIED_VERSION) : undefined }); }
   catch (error) {
     if (Number.isInteger(error.line) && Number.isInteger(error.column)) {
       attachDiagnostic(error, 'GF_LITERATE', { filename, text: source }, interactionSourceIdentity,

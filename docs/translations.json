@@ -2353,31 +2353,31 @@
       "files": {
         "en": {
           "path": "docs/reference/01-source-and-syntax.en.md",
-          "sha256": "23c6ae22ff231c2ce2ec11f54c92bd1d7e8decb54d0319e81f052ec5372d7158"
+          "sha256": "0036ecdb9010dfe208c3006529927443ea24818bf9c43e01959bc2717efb4afe"
         },
         "ko": {
           "path": "docs/reference/01-source-and-syntax.md",
-          "sha256": "d6b357e2ed52fb6f215359f121fda85a212479551dce2d4bf57368d151d5bc27",
+          "sha256": "b3424d374b48947a8a580d7ceb509542e278852723cc0f5e05edc3a15fa565c0",
           "from": "en",
-          "sourceSha256": "23c6ae22ff231c2ce2ec11f54c92bd1d7e8decb54d0319e81f052ec5372d7158"
+          "sourceSha256": "0036ecdb9010dfe208c3006529927443ea24818bf9c43e01959bc2717efb4afe"
         },
         "zh": {
           "path": "docs/reference/01-source-and-syntax.zh.md",
-          "sha256": "c58d7ab9ea371f52801afc329a72a3e6f98c0af3ceaefe66f727fd959e644cc7",
+          "sha256": "41c107a0f3b0023db0d4c66e354c29ccf820d9cba213cadb4847e03c17ec72d4",
           "from": "en",
-          "sourceSha256": "23c6ae22ff231c2ce2ec11f54c92bd1d7e8decb54d0319e81f052ec5372d7158"
+          "sourceSha256": "0036ecdb9010dfe208c3006529927443ea24818bf9c43e01959bc2717efb4afe"
         },
         "es": {
           "path": "docs/reference/01-source-and-syntax.es.md",
-          "sha256": "d4bea98bb0e4ac7e01553b551b2821d8a6ab60171f40f29eda7e60b3449d0bd3",
+          "sha256": "12d812914dfefab3951a653a75300820725cf59e532ca36210458a17f485f49f",
           "from": "en",
-          "sourceSha256": "23c6ae22ff231c2ce2ec11f54c92bd1d7e8decb54d0319e81f052ec5372d7158"
+          "sourceSha256": "0036ecdb9010dfe208c3006529927443ea24818bf9c43e01959bc2717efb4afe"
         },
         "ja": {
           "path": "docs/reference/01-source-and-syntax.ja.md",
-          "sha256": "5f137993041bc51b452cee590611ed035a571279fe42c579f62faa3f4a4bf818",
+          "sha256": "0c6cb7ac142eda308350433d49da0a7643bbc08ae62747afe6327096cb4b46e2",
           "from": "en",
-          "sourceSha256": "23c6ae22ff231c2ce2ec11f54c92bd1d7e8decb54d0319e81f052ec5372d7158"
+          "sourceSha256": "0036ecdb9010dfe208c3006529927443ea24818bf9c43e01959bc2717efb4afe"
         }
       }
     },
@@ -3508,13 +3508,13 @@
       "files": {
         "en": {
           "path": "CHANGELOG.md",
-          "sha256": "9eb25067334ee45eff6afce97b4e676ad28d45b3eef905a9cc82473f58e534de"
+          "sha256": "e6c661173230d9261787c14d8c8c660be2937f4dbdfc0439a7ede6f574fdcfc7"
         },
         "ko": {
           "path": "CHANGELOG.ko.md",
-          "sha256": "15ef246f126622283ce9e56f1fa3480bf3f1adc779b94ec0836b2e56ac765650",
+          "sha256": "bc8ca1da24c5cfcf69010aae91fc2404708925873b413187b94a0e367eb3a8b3",
           "from": "en",
-          "sourceSha256": "9eb25067334ee45eff6afce97b4e676ad28d45b3eef905a9cc82473f58e534de"
+          "sourceSha256": "e6c661173230d9261787c14d8c8c660be2937f4dbdfc0439a7ede6f574fdcfc7"
         }
       }
     },
@@ -6214,6 +6214,14 @@
     {
       "path": "tests/fixtures/issue-90-settings-periodic.ghost.md",
       "reason": "Executable test or benchmark input fixture, not authored reader documentation; canonical source identity is retained."
+    },
+    {
+      "path": "tests/fixtures/submitted-source/marked.ghost.md",
+      "reason": "Exact mixed-newline submission bytes from item 157; executable identity fixture."
+    },
+    {
+      "path": "tests/fixtures/submitted-source/unmarked.ghost.md",
+      "reason": "Exact mixed-newline submission bytes from item 157; rejected input fixture."
     },
     {
       "path": "tests/fixtures/runtime-parity/program.ghost.md",

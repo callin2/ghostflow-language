@@ -1183,6 +1183,13 @@ For first and last recorded Git commit dates, run `node <skill>/scripts/docs-ind
 | --- | --- | --- |
 | [tests/fixtures/runtime-parity/program.ghost.md](tests/fixtures/runtime-parity/program.ghost.md) | Scheduled lamp / 예약 조명 | md |
 
+## tests/fixtures/submitted-source/
+
+| Path | Title | Type |
+| --- | --- | --- |
+| [tests/fixtures/submitted-source/marked.ghost.md](tests/fixtures/submitted-source/marked.ghost.md) | 한글 원문 | md |
+| [tests/fixtures/submitted-source/unmarked.ghost.md](tests/fixtures/submitted-source/unmarked.ghost.md) | 한글 원문 | md |
+
 ## tests/reference/
 
 | Path | Title | Type |
@@ -1198,4 +1205,4 @@ For first and last recorded Git commit dates, run `node <skill>/scripts/docs-ind
 | [tests/reference/README.es.md](tests/reference/README.es.md) | Pruebas de aceptación de la Language Reference (por caso) | md |
 | [tests/reference/README.md](tests/reference/README.md) | Language Reference 개별 수용 테스트 | md |
 
-968 documents.
+970 documents.

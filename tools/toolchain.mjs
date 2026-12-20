@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { restoreInteractionSchema } from './interaction-schema.mjs';
 import { remapSourceTrace, sourceMapRequiresTraceMetadata, verifySourceTraceMetadata } from './source-trace.mjs';
-import { compileSource as compileCanonicalSource, compileSourceSync, emitInteractionSchema } from './compile-source.mjs';
+import { compileSource as compileCanonicalSource, compileSubmittedSource as compileSubmission, compileSourceSync, emitInteractionSchema } from './compile-source.mjs';
 import { canonicalJson } from './canonical-json.mjs';
 import { compileAccountingControl, compileControl, compileResourcePolicyArtifact, compileScheduleDescriptorArtifact, compileTemporalDescriptorArtifact } from './control.mjs';
 import { extractLiterate } from './literate.mjs';
@@ -26,6 +26,11 @@ const SHA256 = /^[0-9a-f]{64}$/;
 /** Node artifact wrapper; browser callers import browser-toolchain.mjs. */
 export async function compileSource(source, options = {}) {
   const result = await compileCanonicalSource(source, options);
+  return { ...result, bytes: Buffer.from(result.bytes) };
+}
+
+export async function compileSubmittedSource(source, options = {}) {
+  const result = await compileSubmission(source, options);
   return { ...result, bytes: Buffer.from(result.bytes) };
 }
 

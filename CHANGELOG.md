@@ -8,6 +8,10 @@ Daily and DailySlots runtimes can now export and restore exact-Program terminal 
 
 ## Unreleased
 
+### 2026-12-21 — Explicit execution target for new submissions (Reference §1, items 151/157)
+
+For new package issuance, `compileSubmittedSource` requires one supported target, currently `<!-- ghostflow:gfb30 -->`. An unmarked submission is rejected instead of inferring a format, and marked source bytes are preserved. Generic compilation and previously issued package verification are unchanged. `tests/submitted-source.test.mjs` checks the mixed-newline fixtures, fail-before-compilation behavior and signed source readback.
+
 ### 2026-12-17 — Bounded fixed civil Range history (Reference §3)
 
 Daily operation no longer fills the terminal ledger. GFES7 stores the latest consumed local start date and separate slot/fold masks. Valid GFES2 lists are imported, including full 64-entry records. Earlier dates stay closed after restart or rewind. Older runtimes reject GFES7; bytecode and runtime ABI are unchanged. `tests/civil-range-runtime.test.mjs` compares native and WASM execution across 400 days.

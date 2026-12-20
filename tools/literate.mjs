@@ -25,7 +25,7 @@ function directiveColumn(line, marker) {
 }
 
 /** CommonMark determines containers; raw source supplies unmodified code and locations. */
-export function extractLiterate(markdown, { filename = '<literate>' } = {}) {
+export function extractLiterate(markdown, { filename = '<literate>', requiredTarget } = {}) {
   if (typeof markdown !== 'string') throw new TypeError('markdown must be a string');
   if (new TextEncoder().encode(markdown).byteLength > MAX_INPUT_BYTES) throw new RangeError('literate byte limit exceeded');
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
@@ -94,10 +94,15 @@ export function extractLiterate(markdown, { filename = '<literate>' } = {}) {
   for (const [index, node] of topLevel.entries()) {
     if (node.type !== 'html_block' || typeof node.literal !== 'string') continue;
     const [[firstLine, firstColumn], [lastLine, lastColumn]] = node.sourcepos;
-    if (node.literal.trimStart().startsWith('<!-- ghostflow:gfb')) {
+    if (node.literal.trimStart().startsWith('<!-- ghostflow:gfb')
+        || (requiredTarget !== undefined && /^\s*<!--\s*ghostflow:\s*gfb/i.test(node.literal))) {
       const target = /^<!-- ghostflow:gfb(\d+) -->$/.exec(node.literal.trim());
       if (!target || bytecodeTarget !== undefined) {
         throw new LiterateError(filename, firstLine, sourceColumn(firstLine, firstColumn), 'malformed or duplicate GhostFlow bytecode target');
+      }
+      if (requiredTarget !== undefined && target[1] !== requiredTarget) {
+        throw new LiterateError(filename, firstLine, sourceColumn(firstLine, firstColumn),
+          `unsupported GhostFlow bytecode target gfb${target[1]}; expected gfb${requiredTarget}`);
       }
       bytecodeTarget = target[1];
       continue;
@@ -121,6 +126,9 @@ export function extractLiterate(markdown, { filename = '<literate>' } = {}) {
       directiveSource: range(filename, firstLine, sourceColumn(firstLine, firstColumn), lastLine, sourceColumn(lastLine, lastColumn)),
       source: range(filename, bodyFirstLine, bodyFirstColumn, bodyLastLine, bodyLastColumn),
     });
+  }
+  if (requiredTarget !== undefined && bytecodeTarget === undefined) {
+    throw new LiterateError(filename, 1, 1, `submitted source requires a standalone <!-- ghostflow:gfb${requiredTarget} --> declaration`);
   }
   return { code: chunks.join('\n'), sourceMap, warnings, anchors, linkDirectives,
     ...(bytecodeTarget === undefined ? {} : { bytecodeTarget }) };
