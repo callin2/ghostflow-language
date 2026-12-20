@@ -619,10 +619,11 @@ fn parse_canonical_transport(bytes: &[u8], limits: VerifierLimits) -> Result<Val
             code: ErrorCode::InvalidUtf8,
             message: "portable package transport is not UTF-8".into(),
         })?;
-    let value: Value = serde_json::from_str(json).map_err(|error| PortablePackageError {
-        code: ErrorCode::InvalidTransport,
-        message: format!("portable package JSON is invalid: {error}"),
-    })?;
+    let value: Value =
+        serde_json::from_slice(json.as_bytes()).map_err(|error| PortablePackageError {
+            code: ErrorCode::InvalidTransport,
+            message: format!("portable package JSON is invalid: {error}"),
+        })?;
     if canonical_json(&value, limits)? != bytes[..bytes.len() - 1] {
         return fail(
             ErrorCode::NoncanonicalJson,
@@ -664,7 +665,7 @@ fn validate_gfb1(bytes: &[u8]) -> Result<u16> {
         return fail(ErrorCode::InvalidBytecodeFormat, "bytecode is not GFB1");
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(version, 1..=4 | 11 | 16 | 18 | 21 | 22 | 26 | 27 | 28 | 29) {
+    if !matches!(version, 1..=4 | 11 | 16 | 18..=22 | 26..=30) {
         return fail(
             ErrorCode::UnsupportedBytecodeVersion,
             "unsupported GFB format version",
@@ -722,7 +723,8 @@ fn verify_lifecycle_manifest(manifest: &Value, module: &ghostflow_core::Module) 
     Ok(())
 }
 
-fn canonical_quantity_unit(value: &str) -> Option<&'static str> {
+/// Canonical storage unit for a GhostFlow quantity type, shared with package consumers.
+pub fn canonical_quantity_unit(value: &str) -> Option<&'static str> {
     Some(match value {
         "Temperature" => "K",
         "TemperatureDelta" => "ΔK",
@@ -757,7 +759,9 @@ fn verify_output_observation_descriptors(manifest: &Value) -> Result<HashSet<Str
         code: ErrorCode::ManifestMismatch,
         message: message.into(),
     };
-    let selected = manifest["format"].as_str() == Some("GhostFlow/control-v22");
+    let unified = manifest["format"] == "GhostFlow/control-v30";
+    let selected = manifest["format"].as_str() == Some("GhostFlow/control-v22")
+        || unified && manifest.get("outputObservations").is_some();
     let mut rails = HashSet::new();
     for field in ["inputs", "outputs"] {
         for port in manifest[field].as_array().into_iter().flatten() {
@@ -784,9 +788,10 @@ fn verify_output_observation_descriptors(manifest: &Value) -> Result<HashSet<Str
         ));
     }
     for field in ["schedules", "configs"] {
-        if !manifest[field]
-            .as_array()
-            .is_some_and(|values| values.is_empty())
+        if !unified
+            && !manifest[field]
+                .as_array()
+                .is_some_and(|values| values.is_empty())
         {
             return Err(mismatch(
                 "output observations do not support schedules or configs",
@@ -1413,7 +1418,12 @@ fn verify_window_bindings(manifest: &Value, module: &ghostflow_core::Module) -> 
     {
         return Ok(());
     }
-    if windows.is_empty() || manifest["format"].as_str() != Some("GhostFlow/control-v4") {
+    if windows.is_empty()
+        || !matches!(
+            manifest["format"].as_str(),
+            Some("GhostFlow/control-v4" | "GhostFlow/control-v30")
+        )
+    {
         return fail(
             ErrorCode::ManifestMismatch,
             "GFB format 4 requires a control-v4 window manifest",
@@ -1840,6 +1850,126 @@ fn verify_debounce_descriptors(
     Ok(())
 }
 
+fn live_range_matches(
+    version: u16,
+    schedule: &Value,
+    d: &ghostflow_core::context_vm::ScheduleDescriptor,
+) -> bool {
+    use ghostflow_core::context_vm::ScheduleDefinition;
+    use serde_json::json;
+    if d.clock_hold_ms.is_some() || d.when != [1, 1] || d.cancel != [1, 0] {
+        return false;
+    }
+    let (mut expected, basis) = match &d.definition {
+        ScheduleDefinition::UtcRange {
+            starts_ms,
+            duration_ms,
+            duration,
+            start,
+        } if matches!(version, 19 | 30)
+            && start.id != 0
+            && start.operator_editable
+            && duration.id == 0
+            && starts_ms == &[start.initial_ms] =>
+        {
+            (
+                json!({"kind":"daily", "atMs":start.initial_ms}),
+                json!({"kind":"range", "durationMs":duration_ms, "startConfig":start.name, "startConfigId":start.id}),
+            )
+        }
+        ScheduleDefinition::ConfigDailySlots {
+            timezone,
+            setting,
+            operator_editable: true,
+            grid_ms,
+            initial_minutes,
+            range_duration_ms: Some(duration),
+            dst_missing: 0,
+            dst_repeated: 0,
+            ..
+        } if matches!(version, 20 | 30) && timezone == "UTC" => (
+            json!({"kind":"daily-slots", "selectedConfig":setting, "gridMs":grid_ms, "slots":initial_minutes}),
+            json!({"kind":"range", "durationMs":duration}),
+        ),
+        _ => return false,
+    };
+    expected["name"] = json!(d.name);
+    expected["site"] = json!(d.site);
+    expected["timezone"] = json!("UTC");
+    expected["dstMissing"] = json!("skip");
+    expected["dstRepeated"] = json!("first");
+    expected["policy"] = json!({"basis":basis, "when":"true", "cancelWhen":"false",
+        "clock":"trusted_only", "gapMs":d.gap_ms, "recovery":"baseline", "fallback":"skip"});
+    schedule == &expected
+}
+
+fn live_config_metadata_matches(
+    c: &Value,
+    d: &ghostflow_core::settings_stream::ConfigDescriptor,
+) -> bool {
+    let mut keys = vec!["id", "name", "type", "value"];
+    if d.kind == 3 {
+        keys.extend(["gridMs", "capacity"]);
+    } else {
+        keys.extend(["initialOffset", "initialEndOffset"]);
+        if !matches!((c["initialOffset"].as_u64(), c["initialEndOffset"].as_u64()), (Some(a),Some(b)) if a < b && b <= 9_007_199_254_740_991)
+        {
+            return false;
+        }
+        if canonical_quantity_unit(&d.semantic_type).is_some() {
+            keys.push("canonicalUnit");
+        }
+    }
+    if let Some(settings) = c.get("settings") {
+        keys.push("settings");
+        if !matches!(settings["access"].as_str(), Some("operator" | "designer")) {
+            return false;
+        }
+        let mut fields = vec!["access"];
+        if let Some(label) = settings.get("label") {
+            if !label
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && s.encode_utf16().count() <= 128)
+            {
+                return false;
+            }
+            fields.push("label");
+        }
+        if d.kind == 1 || d.kind == 2 {
+            if d.bounds.is_none() {
+                return false;
+            }
+            fields.extend(["min", "max", "step"]);
+            let step = match d.semantic_type.as_str() {
+                "Temperature" => {
+                    keys.push("displayUnit");
+                    if !matches!(c["displayUnit"].as_str(), Some("°C" | "K")) {
+                        return false;
+                    }
+                    Some("TemperatureDelta")
+                }
+                "TimeOfDay" | "DateTime" => Some("Duration"),
+                "Date" => Some("Int"),
+                _ => None,
+            };
+            if let Some(step) = step {
+                fields.push("stepType");
+                if settings["stepType"] != step {
+                    return false;
+                }
+            }
+        }
+        if !settings
+            .as_object()
+            .is_some_and(|o| o.keys().all(|k| fields.contains(&k.as_str())))
+        {
+            return false;
+        }
+    }
+    c.as_object()
+        .is_some_and(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
+}
+
 fn verify_config_bindings(manifest: &Value, module: &ghostflow_core::Module) -> Result<()> {
     use ghostflow_core::{
         context_vm::ScheduleDefinition, schedule_vm::PulseDescriptor, settings_stream::ConfigValue,
@@ -1867,9 +1997,37 @@ fn verify_config_bindings(manifest: &Value, module: &ghostflow_core::Module) -> 
         ));
     }
     let solar_profile = module.bytecode_format_version() == 16;
-    let weekday_profile = module.bytecode_format_version() == 26;
+    let weekday_profile = module.bytecode_format_version() == 26
+        || module.bytecode_format_version() == 30 && manifest.get("weekdayConditions").is_some();
     let configs = manifest["configs"].as_array().unwrap();
     let manifest_schedules = manifest["schedules"].as_array().unwrap();
+    let version = module.bytecode_format_version();
+    let is_range = |s: &&Value| s["policy"]["basis"]["kind"] == "range";
+    let mut ranges = manifest_schedules.iter().filter(is_range);
+    let range = ranges.next();
+    let live = matches!(version, 19 | 20) || version == 30 && range.is_some();
+    if live
+        && (range.is_none()
+            || ranges.next().is_some()
+            || version != 30 && manifest_schedules.len() != 1
+            || schedules.strategies.len() != 1
+            || manifest["name"] != module.name()
+            || configs
+                .iter()
+                .filter(|c| c["type"] == "TimeOfDay" || c.get("capacity").is_some())
+                .count()
+                != 1
+            || configs
+                .iter()
+                .map(|c| c["name"].as_str())
+                .collect::<HashSet<_>>()
+                .len()
+                != configs.len())
+    {
+        return Err(mismatch(
+            "expected one live Range and distinct config names",
+        ));
+    }
     let weekdays = manifest["weekdayConditions"].as_array();
     if weekday_profile && !weekdays.is_some_and(|items| !items.is_empty()) {
         return Err(mismatch("missing weekday conditions"));
@@ -1927,6 +2085,106 @@ fn verify_config_bindings(manifest: &Value, module: &ghostflow_core::Module) -> 
                         "portable GFB11 profile requires Periodic schedule preludes",
                     ));
                 };
+                if live
+                    && matches!(
+                        periodic.definition,
+                        ScheduleDefinition::UtcRange { .. }
+                            | ScheduleDefinition::ConfigDailySlots { .. }
+                    )
+                {
+                    if !sites.insert(periodic.site)
+                        || !range.is_some_and(|s| live_range_matches(version, s, periodic))
+                    {
+                        return Err(mismatch("live UTC Range differs from bytecode"));
+                    }
+                    continue;
+                }
+                if let ScheduleDefinition::CivilPulse {
+                    timezone,
+                    dst_missing,
+                    dst_repeated,
+                    weekday_mask,
+                    starts,
+                } = &periodic.definition
+                {
+                    let mut expected = serde_json::json!({"site":periodic.site,"name":periodic.name,"timezone":timezone,
+                        "dstMissing":(["skip","next_valid"][usize::from(*dst_missing)]),
+                        "dstRepeated":(["first","second","both","skip"][usize::from(*dst_repeated)]),
+                        "policy":{"basis":"pulse","when":"true","clock":"trusted_only","gapMs":periodic.gap_ms,"recovery":"baseline","fallback":"skip"}});
+                    if starts[0].0 == 0 {
+                        expected["kind"] = "daily".into();
+                        expected["atMs"] = starts[0].1.into();
+                        if *weekday_mask != 0 {
+                            expected["day"] =
+                                serde_json::json!({"kind":"weekday","mask":weekday_mask});
+                        }
+                    } else {
+                        expected["kind"] = "daily-slots".into();
+                        expected["gridMs"] = 900000.into();
+                        expected["slots"] = Value::Array(
+                            starts
+                                .iter()
+                                .map(|(_, ms)| Value::from(ms / 60_000))
+                                .collect(),
+                        );
+                    }
+                    if !sites.insert(periodic.site)
+                        || periodic.when != [1, 1]
+                        || !manifest_schedules.contains(&expected)
+                    {
+                        return Err(mismatch("civil pulse differs from bytecode"));
+                    }
+                    continue;
+                }
+                if version == 30
+                    && matches!(
+                        periodic.definition,
+                        ScheduleDefinition::AtPulse { .. } | ScheduleDefinition::AtWindow { .. }
+                    )
+                {
+                    let (at, basis) = match periodic.definition {
+                        ScheduleDefinition::AtPulse { at_ms } => {
+                            (at_ms, serde_json::json!("pulse"))
+                        }
+                        ScheduleDefinition::AtWindow { at_ms, duration_ms } => (
+                            at_ms,
+                            serde_json::json!({"kind":"window","durationMs":duration_ms}),
+                        ),
+                        _ => unreachable!(),
+                    };
+                    let expected = serde_json::json!({"kind":"at","site":periodic.site,"name":periodic.name,"atMs":at,
+                        "policy":{"basis":basis,"when":"true","clock":"trusted_only","gapMs":periodic.gap_ms,"recovery":"baseline","fallback":"skip"}});
+                    if !sites.insert(periodic.site)
+                        || periodic.when != [1, 1]
+                        || periodic.cancel != [1, 0]
+                        || !manifest_schedules.contains(&expected)
+                    {
+                        return Err(mismatch("At differs from bytecode"));
+                    }
+                    continue;
+                }
+                if version == 30
+                    && matches!(
+                        periodic.definition,
+                        ScheduleDefinition::SolarContext { .. }
+                            | ScheduleDefinition::UtcDaily { .. }
+                    )
+                {
+                    let kind =
+                        if matches!(periodic.definition, ScheduleDefinition::SolarContext { .. }) {
+                            "solar"
+                        } else {
+                            "daily"
+                        };
+                    if !sites.insert(periodic.site)
+                        || !manifest_schedules.iter().any(|s| {
+                            s["kind"] == kind && s["site"].as_u64() == Some(periodic.site.into())
+                        })
+                    {
+                        return Err(mismatch("duplicate or mismatched schedule site"));
+                    }
+                    continue; // Checked by the per-kind validators below.
+                }
                 if solar_profile
                     && matches!(
                         &periodic.definition,
@@ -2051,7 +2309,9 @@ fn verify_config_bindings(manifest: &Value, module: &ghostflow_core::Module) -> 
                 }
                 continue;
             };
-            if config.kind == 3 || (solar_profile && config.kind != 0) {
+            if (config.kind == 3 && !(version == 20 || version == 30 && live))
+                || (solar_profile && config.kind != 0)
+            {
                 return Err(mismatch("portable config profile requires scalar payloads"));
             }
             let expected = configs
@@ -2059,6 +2319,7 @@ fn verify_config_bindings(manifest: &Value, module: &ghostflow_core::Module) -> 
                 .find(|entry| entry["id"].as_u64() == Some(u64::from(config.id)))
                 .ok_or_else(|| mismatch("manifest config identity differs from bytecode"))?;
             if !ids.insert(config.id)
+                || (live && !live_config_metadata_matches(expected, config))
                 || expected["name"].as_str() != Some(config.name.as_str())
                 || expected["type"].as_str() != Some(config.semantic_type.as_str())
                 || (expected["settings"]["access"].as_str() == Some("operator"))
@@ -2066,6 +2327,22 @@ fn verify_config_bindings(manifest: &Value, module: &ghostflow_core::Module) -> 
                 || expected["settings"].get("apply").is_some()
             {
                 return Err(mismatch("manifest config descriptor differs from bytecode"));
+            }
+            if let ConfigValue::Slots(rows) = &config.initial {
+                // The core already checked ordered, unique grid minutes and assigned keys.
+                let millis: Vec<_> = rows.iter().map(|(_, m)| u64::from(*m) * 60_000).collect();
+                if !(1..=8).contains(&config.capacity)
+                    || 86_400_000 % config.grid_ms != 0
+                    || expected["capacity"] != config.capacity
+                    || expected["gridMs"] != config.grid_ms
+                    || expected["value"] != serde_json::json!(millis)
+                    || !range.is_some_and(|s| s["selectedConfig"] == config.name)
+                {
+                    return Err(mismatch(
+                        "TimeSlots config differs from bytecode or device bounds",
+                    ));
+                }
+                continue;
             }
             for (suffix, ty) in [
                 ("ok", Type::Bool),
@@ -2123,9 +2400,33 @@ fn initial_type(
 
 fn verify_debounce_bindings(manifest: &Value, module: &ghostflow_core::Module) -> Result<()> {
     use ghostflow_core::{Type, Value as MachineValue};
-    if matches!(module.bytecode_format_version(), 11 | 16 | 26) {
+    if module.bytecode_format_version() == 30
+        && (module.true_for_requirements().is_some() || module.objective_requirements().is_some())
+    {
+        return fail(
+            ErrorCode::ManifestMismatch,
+            "certified interval and PID require a qualified host",
+        );
+    }
+    if matches!(module.bytecode_format_version(), 11 | 16 | 19 | 20 | 26)
+        || module.bytecode_format_version() == 30
+            && module
+                .schedule_requirements()
+                .is_some_and(|s| !s.strategies[0].schedules.is_empty())
+    {
         verify_config_bindings(manifest, module)?;
     } else {
+        if module.bytecode_format_version() == 30
+            && (manifest.get("weekdayConditions").is_some()
+                || ["configs", "schedules"]
+                    .iter()
+                    .any(|k| !manifest[*k].as_array().is_some_and(Vec::is_empty)))
+        {
+            return fail(
+                ErrorCode::ManifestMismatch,
+                "unexpected context descriptors",
+            );
+        }
         verify_window_bindings(manifest, module)?;
     }
     let inputs: HashMap<_, _> = module.input_fields().collect();
@@ -2561,10 +2862,12 @@ fn verify_solar_bindings(manifest: &Value, module: &ghostflow_core::Module) -> R
             return Err(mismatch("signed GFB16 admits only ordinary Solar pulses"));
         }
     }
+    let unified = module.bytecode_format_version() == 30;
     let expected = manifest["schedules"]
         .as_array()
         .filter(|schedules| !schedules.is_empty())
         .ok_or_else(|| mismatch("Solar schedules missing"))?;
+    let solar = |d: &&PulseDescriptor| matches!(d, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::SolarContext { .. }));
     let requirements = module
         .schedule_requirements()
         .ok_or_else(|| mismatch("Solar bytecode descriptors missing"))?;
@@ -2572,15 +2875,24 @@ fn verify_solar_bindings(manifest: &Value, module: &ghostflow_core::Module) -> R
         if strategy
             .schedules
             .iter()
-            .filter(|descriptor| !matches!(descriptor, PulseDescriptor::Config(_)))
+            .filter(|descriptor| {
+                if unified {
+                    solar(descriptor)
+                } else {
+                    !matches!(descriptor, PulseDescriptor::Config(_))
+                }
+            })
             .count()
-            != expected.len()
+            != expected
+                .iter()
+                .filter(|s| !unified || s["kind"] == "solar")
+                .count()
         {
             return Err(mismatch("Solar schedule count differs from bytecode"));
         }
         let mut sites = HashSet::new();
         for descriptor in &strategy.schedules {
-            if matches!(descriptor, PulseDescriptor::Config(_)) {
+            if unified && !solar(&descriptor) || matches!(descriptor, PulseDescriptor::Config(_)) {
                 continue;
             }
             let PulseDescriptor::Context(actual) = descriptor else {
@@ -2661,14 +2973,14 @@ fn verify_solar_bindings(manifest: &Value, module: &ghostflow_core::Module) -> R
                 || schedule["longitude"].as_f64() != Some(*longitude)
                 || schedule["event"].as_str() != ["rise", "set"].get(usize::from(*event)).copied()
                 || schedule["offsetMs"].as_i64() != Some(*offset_ms)
-                || !schedule["configIds"].as_array().is_some_and(Vec::is_empty)
+                || schedule["configIds"] != serde_json::json!(config_ids)
                 || policy["basis"] != "pulse"
                 || policy["clock"] != expected_clock
                 || policy["gapMs"].as_u64() != Some(actual.gap_ms)
                 || policy["recovery"] != "baseline"
                 || policy["fallback"] != expected_fallback
                 || weekday_mask.is_some()
-                || !config_ids.is_empty()
+                || !unified && !config_ids.is_empty()
             {
                 return Err(mismatch("Solar descriptor differs from bytecode"));
             }
@@ -2698,6 +3010,7 @@ fn verify_daily_window_run_bindings(
         code: ErrorCode::ManifestMismatch,
         message: message.into(),
     };
+    let unified = module.bytecode_format_version() == 30;
     for field in [
         "configs",
         "signals",
@@ -2709,6 +3022,9 @@ fn verify_daily_window_run_bindings(
         "adaptSettings",
         "resources",
     ] {
+        if unified && field == "configs" {
+            continue;
+        }
         if manifest
             .get(field)
             .is_some_and(|value| !value.as_array().is_some_and(Vec::is_empty))
@@ -2726,10 +3042,19 @@ fn verify_daily_window_run_bindings(
         .schedule_requirements()
         .ok_or_else(|| mismatch("UTC Daily descriptors missing"))?;
     for strategy in &requirements.strategies {
-        if strategy.schedules.len() != schedules.len() {
+        let entries = schedules.iter().filter(|s| {
+            !unified
+                || s["kind"] == "daily"
+                    && matches!(
+                        s["policy"]["basis"]["kind"].as_str(),
+                        Some("window" | "run")
+                    )
+        });
+        let descriptors = strategy.schedules.iter().filter(|d| !unified || matches!(d, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::UtcDaily { .. })));
+        if descriptors.clone().count() != entries.clone().count() {
             return Err(mismatch("UTC Daily schedule count differs from bytecode"));
         }
-        for (entry, actual) in schedules.iter().zip(&strategy.schedules) {
+        for (entry, actual) in entries.zip(descriptors) {
             let PulseDescriptor::Context(actual) = actual else {
                 return Err(mismatch("UTC Daily requires a context descriptor"));
             };
@@ -3225,16 +3550,22 @@ fn verify_manifest(
     if object.contains_key("requiredRuntimeFeatures") {
         keys.push("requiredRuntimeFeatures");
     }
-    if object["format"].as_str() == Some("GhostFlow/control-v22") {
+    if object["format"].as_str() == Some("GhostFlow/control-v22")
+        || object["format"] == "GhostFlow/control-v30" && object.contains_key("outputObservations")
+    {
         keys.push("outputObservations");
     }
     if object.contains_key("monitoring") {
         keys.push("monitoring");
     }
-    if object["format"].as_str() == Some("GhostFlow/control-v29") {
+    if object["format"].as_str() == Some("GhostFlow/control-v29")
+        || object["format"] == "GhostFlow/control-v30" && object.contains_key("rollingOutput")
+    {
         keys.push("rollingOutput");
     }
-    if object["format"].as_str() == Some("GhostFlow/control-v26") {
+    if object["format"].as_str() == Some("GhostFlow/control-v26")
+        || object["format"] == "GhostFlow/control-v30" && object.contains_key("weekdayConditions")
+    {
         keys.push("weekdayConditions");
     }
     if matches!(
@@ -3769,7 +4100,11 @@ pub fn verify_portable_package_with_signature_policy(
         profile.supported_manifest_formats,
         "supportedManifestFormats",
     )?;
-    if identity.compiler_revision != profile.expected_compiler_revision {
+    // Authenticated GFB30 binds semantics, ABI, features and exact bytes below.
+    // The producer revision is provenance, not an execution requirement.
+    if (payload.manifest.format != "GhostFlow/control-v30" || accepted_key_ids.is_empty())
+        && identity.compiler_revision != profile.expected_compiler_revision
+    {
         return fail(
             ErrorCode::CompilerRevisionMismatch,
             "package compiler revision does not match selected compiler release",
@@ -3862,7 +4197,21 @@ pub fn verify_portable_package_with_signature_policy(
     }
     if !matches!(
         payload.bytecode.version.as_str(),
-        "1" | "2" | "3" | "4" | "11" | "16" | "18" | "21" | "22" | "26" | "27" | "28" | "29"
+        "1" | "2"
+            | "3"
+            | "4"
+            | "11"
+            | "16"
+            | "18"
+            | "19"
+            | "20"
+            | "21"
+            | "22"
+            | "26"
+            | "27"
+            | "28"
+            | "29"
+            | "30"
     ) {
         return fail(
             ErrorCode::UnsupportedBytecodeVersion,
@@ -3926,6 +4275,16 @@ pub fn verify_portable_package_with_signature_policy(
             "source map SHA-256 does not match content",
         );
     }
+    // Reject cross-profile substitutions before interpreting the inner schedule layout.
+    if (payload.bytecode.version == "19") != (payload.manifest.format == "GhostFlow/control-v19")
+        || (payload.bytecode.version == "20")
+            != (payload.manifest.format == "GhostFlow/control-v20")
+    {
+        return fail(
+            ErrorCode::ManifestMismatch,
+            "live Range requires matching bytecode and manifest versions",
+        );
+    }
     let bytecode_version = validate_gfb1(&bytecode)?;
     if bytecode_version.to_string() != payload.bytecode.version {
         return fail(
@@ -3969,21 +4328,38 @@ pub fn verify_portable_package_with_signature_policy(
             message: format!("native artifact validation failed: {error}"),
         })?;
     let profile_version = module.bytecode_format_version();
-    if !matches!(profile_version, 1..=4 | 11 | 16 | 18 | 21 | 26 | 27 | 28)
-        || (profile_version == 16 && bytecode_version == 22)
+    if !matches!(profile_version, 1..=4 | 11 | 16 | 18..=21 | 26..=28 | 30)
+        || (matches!(profile_version, 16 | 19 | 20) && bytecode_version != profile_version)
     {
         return fail(
             ErrorCode::UnsupportedBytecodeVersion,
             "unsupported lifecycle base profile",
         );
     }
-    if (profile_version == 11) != (payload.manifest.format == "GhostFlow/control-v10")
+    let unified = profile_version == 30;
+    if unified && identity.runtime_semantics != "GhostFlow/runtime-semantics-v1" {
+        return fail(
+            ErrorCode::UnsupportedRuntimeSemantics,
+            "GFB30 requires runtime semantics v1",
+        );
+    }
+    if unified != (payload.manifest.format == "GhostFlow/control-v30")
+        || unified != (bytecode_version == 30)
+        || (unified
+            && identity.runtime_abi
+                != if module.output_budget().is_some() {
+                    "GhostFlow/unified-budget-v1"
+                } else {
+                    "GhostFlow/unified-scan-v1"
+                })
+        || (!unified && identity.runtime_abi.starts_with("GhostFlow/unified-"))
+        || (profile_version == 11) != (payload.manifest.format == "GhostFlow/control-v10")
         || (profile_version == 16) != (payload.manifest.format == "GhostFlow/control-v15")
         || (profile_version == 18) != (payload.manifest.format == "GhostFlow/control-v18")
         || (profile_version == 26) != (payload.manifest.format == "GhostFlow/control-v26")
         || (profile_version == 27) != (payload.manifest.format == "GhostFlow/control-v27")
         || (profile_version == 28) != (payload.manifest.format == "GhostFlow/control-v28")
-        || matches!(profile_version, 11 | 16 | 18 | 21 | 26 | 28)
+        || matches!(profile_version, 11 | 16 | 18..=21 | 26 | 28)
             != (identity.runtime_abi == "GhostFlow/context-scan-abi-v5")
     {
         return fail(
@@ -4004,14 +4380,21 @@ pub fn verify_portable_package_with_signature_policy(
         &bytecode_sha256,
         &identity.required_capabilities,
     )?;
-    if let Some(policy) = rolling {
+    if unified && module.output_budget().is_some() != manifest.get("rollingOutput").is_some() {
+        return fail(
+            ErrorCode::ManifestMismatch,
+            "GFB30 budget requirement mismatch",
+        );
+    }
+    if let Some(policy) = rolling.as_ref().or_else(|| module.output_budget()) {
         let expected = serde_json::json!({
             "resource": policy.resource, "output": policy.output, "stage": "applied",
             "windowMs": policy.window_ms, "limitMs": policy.limit_ms, "reserveMs": policy.reserve_ms,
         });
         if manifest.get("rollingOutput") != Some(&expected)
-            || manifest["outputs"]
-                != serde_json::json!([{ "name": expected["output"], "type": "Bool" }])
+            || !unified
+                && manifest["outputs"]
+                    != serde_json::json!([{ "name": expected["output"], "type": "Bool" }])
         {
             return fail(
                 ErrorCode::ManifestMismatch,
@@ -4045,7 +4428,13 @@ pub fn verify_portable_package_with_signature_policy(
         );
     }
     verify_output_observation_bindings(&manifest, &module, &identity.runtime_abi)?;
-    if profile_version == 16 {
+    let has_schedule = |kind: &str| {
+        unified
+            && manifest["schedules"]
+                .as_array()
+                .is_some_and(|s| s.iter().any(|entry| entry["kind"] == kind))
+    };
+    if profile_version == 16 || has_schedule("solar") {
         verify_solar_bindings(&manifest, &module)?;
     }
     if profile_version == 18 {
@@ -4057,7 +4446,7 @@ pub fn verify_portable_package_with_signature_policy(
     if profile_version == 27 {
         verify_weekday_daily_bindings(&manifest, &module)?;
     }
-    if profile_version == 28 {
+    if profile_version == 28 || has_schedule("daily") {
         verify_daily_window_run_bindings(&manifest, &module)?;
     }
     verify_adapt_bindings(&manifest, &module)?;
@@ -4136,10 +4525,11 @@ fn parse_embedded_canonical_json(
         code: ErrorCode::InvalidUtf8,
         message: format!("{label} must be well-formed UTF-8"),
     })?;
-    let value: Value = serde_json::from_str(text).map_err(|error| PortablePackageError {
-        code: ErrorCode::InvalidCanonicalJson,
-        message: format!("{label} is not valid JSON: {error}"),
-    })?;
+    let value: Value =
+        serde_json::from_slice(text.as_bytes()).map_err(|error| PortablePackageError {
+            code: ErrorCode::InvalidCanonicalJson,
+            message: format!("{label} is not valid JSON: {error}"),
+        })?;
     if canonical_json(&value, limits)? != bytes {
         return fail(
             ErrorCode::NoncanonicalJson,
@@ -4603,6 +4993,54 @@ mod tests {
 
     fn fixture() -> Vec<u8> {
         fixture_for("valid")
+    }
+
+    #[test]
+    fn signed_live_range_binds_configs_and_schedule_before_loading() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let output = Command::new("node")
+            .arg(root.join("tests/live-range-package-fixture.mjs"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let fixtures: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let keys = [TrustedKey {
+            key_id: "live-range-test".into(),
+            public_key: serde_json::from_value(fixtures["publicKey"].clone()).unwrap(),
+        }];
+        let manifests = strings(&["GhostFlow/control-v19", "GhostFlow/control-v20"]);
+        for row in fixtures["cases"].as_array().unwrap() {
+            let name = row[0].as_str().unwrap();
+            let valid = name.starts_with("valid-") || name == "empty";
+            let reached = std::cell::Cell::new(false);
+            let loader = |bytes: &[u8],
+                          context: &TargetLoaderContext<'_>|
+             -> std::result::Result<bool, String> {
+                reached.set(true);
+                let module = ghostflow_core::Module::load(bytes).map_err(|e| e.to_string())?;
+                Ok(context.manifest["format"]
+                    == format!("GhostFlow/control-v{}", module.bytecode_format_version()))
+            };
+            let mut current = profile(&loader);
+            current.trusted_keys = &keys;
+            current.supported_manifest_formats = &manifests;
+            let result = verify_portable_package(row[1].as_str().unwrap().as_bytes(), &current);
+            assert_eq!(reached.get(), valid, "{name}: {:?}", result.as_ref().err());
+            if valid {
+                result.unwrap();
+            } else {
+                let code = if name.starts_with("signature-") {
+                    ErrorCode::UntrustedSignature
+                } else {
+                    ErrorCode::ManifestMismatch
+                };
+                assert_eq!(result.unwrap_err().code, code, "{name}");
+            }
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use ghostflow_core::{
     scan::{ScanFrameV1, ScanInput},
     schedule_clock::{ClockSnapshot, ClockTrust},
     settings_stream::ConfigValue,
+    signals::{Filter, Quality, Sample, Sensor, SensorConfig, SensorFault},
     solar_admission::{SolarFact, SolarFactAvailability},
     work_calendar::{DayClass, DayException, WorkCalendarSnapshot},
     Capability, Module, Runtime, Value,
@@ -407,10 +408,15 @@ fn main() -> Result<()> {
         .map(|(name, kind)| Capability::new("actuator", name, kind))
         .collect();
     let tape: Json = serde_json::from_slice(&read(&args[1])?)?;
-    let solar_profile = tape["profile"] == "context-solar-v1";
+    let unified = tape["profile"] == "context-unified-v1";
+    if unified && module.bytecode_format_version() != 30 {
+        return Err("unified tape requires GFB30".into());
+    }
+    let solar_profile = unified || tape["profile"] == "context-solar-v1";
     let settings_periodic_profile = tape["profile"] == "context-settings-periodic-v1";
-    let civil_profile =
-        tape["profile"] == "context-civil-v1" || tape["profile"] == "context-settings-civil-v1";
+    let civil_profile = unified
+        || tape["profile"] == "context-civil-v1"
+        || tape["profile"] == "context-settings-civil-v1";
     let calendar_profile = tape["profile"] == "context-calendar-v1"
         || tape["profile"] == "context-settings-calendar-v1";
     let tide_profile = tape["profile"] == "context-tide-v1";
@@ -483,6 +489,7 @@ fn main() -> Result<()> {
         runtime.restore_context_checkpoint(&bytes)?;
     }
     let mut driver = runtime.into_scan_driver();
+    let mut sensors = std::collections::BTreeMap::new();
     let mut last_outcome: Option<Json> = None;
     for step in array(&tape["steps"], 4096)? {
         if solar_profile {
@@ -526,6 +533,53 @@ fn main() -> Result<()> {
         let mut inputs = Vec::new();
         for input in array(&step["inputs"], 128)? {
             let name = text(&input["name"])?;
+            if unified && input.get("recoverSamples").is_some() {
+                // Logical Bool samples at the scan boundary, before conditioning.
+                fields(input, &["name", "value", "staleMs", "recoverSamples"])?;
+                let config = SensorConfig::new(
+                    Filter::Median(1),
+                    0.,
+                    1.,
+                    integer(&input["staleMs"])?,
+                    usize::try_from(integer(&input["recoverSamples"])?)?,
+                );
+                let sensor = sensors.entry(name).or_insert(Sensor::new(config)?);
+                if sensor.config() != config {
+                    return Err("sensor configuration changed".into());
+                }
+                let now = integer(&step["logicalTimeMs"])?;
+                let value = input["value"].as_bool().ok_or("expected Bool sample")?;
+                match sensor.update(
+                    Sample::new(
+                        1,
+                        integer(&step["scanId"])? + 1,
+                        now,
+                        u8::from(value).into(),
+                        Quality::Good,
+                    ),
+                    now,
+                ) {
+                    Ok(_) | Err(SensorFault::NotReady) => (),
+                    Err(error) => return Err(error.into()),
+                }
+                let reading = sensor.read(now);
+                let fault = match reading.quality {
+                    Quality::Good => 0.,
+                    Quality::NotReady => 3.,
+                    _ => return Err("unexpected Bool sample quality".into()),
+                };
+                for (field, value) in [
+                    ("value", Value::Bool(reading.value != 0.)),
+                    ("ok", Value::Bool(reading.ok())),
+                    ("fault", Value::Number(fault)),
+                ] {
+                    inputs.push(ScanInput {
+                        name: format!("__gf_sensor_{field}_{name}"),
+                        value,
+                    });
+                }
+                continue;
+            }
             let value = match input_types.get(name) {
                 Some(ghostflow_core::Type::Bool) => {
                     Value::Bool(input["value"].as_bool().ok_or("invalid Bool input")?)
@@ -715,6 +769,9 @@ fn main() -> Result<()> {
                 ..Default::default()
             },
         );
+        if unified && result.is_err() {
+            return Err(format!("unified scan rejected: {:?}", result.err()).into());
+        }
         let state = if settings_profile || tide_profile {
             Some(serde_json::from_str::<Json>(
                 &driver.runtime().context_state_json()?,

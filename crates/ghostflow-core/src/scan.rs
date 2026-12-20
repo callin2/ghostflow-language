@@ -502,12 +502,11 @@ impl ScanDriver {
                     .is_some_and(|m| matches!(m.format_version, 5 | 6 | 8 | 9 | 27)))
             || (self.runtime.context_runtime.is_some()
                 && ((name == "__gf_time_epoch"
-                    && self.runtime.module.as_ref().is_some_and(|m| {
-                        matches!(
-                            m.format_version,
-                            11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-                        )
-                    }))
+                    && self
+                        .runtime
+                        .module
+                        .as_ref()
+                        .is_some_and(|m| matches!(m.format_version, CONTEXT_FORMATS!())))
                     || [
                         "__gf_config_",
                         "__gf_natural_",
@@ -563,12 +562,10 @@ impl ScanDriver {
             }
         }
         let result = self.runtime.with_scan_driver_authority(|runtime| {
-            let derive_epoch = runtime.module.as_ref().is_some_and(|m| {
-                matches!(
-                    m.format_version,
-                    11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-                )
-            });
+            let derive_epoch = runtime
+                .module
+                .as_ref()
+                .is_some_and(|m| matches!(m.format_version, CONTEXT_FORMATS!()));
             let result = if let Some((clock, facts)) = context {
                 let clock_input = runtime.set_input(
                     RESERVED_CLOCK_INPUT,

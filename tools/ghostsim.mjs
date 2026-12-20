@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { decode, encode } from '@toon-format/toon';
 import { verifyArtifactSourceMap } from './toolchain.mjs';
+import { contextManifest } from '../runtimes/wasm/control-runtime.mjs';
+import { UNIFIED_FORMAT } from './runtime-features.mjs';
 import { encodeTemporalProfile } from '../runtimes/wasm/temporal-profile.mjs';
 import { encodeScheduleFacts, encodeSolarFacts, validateSolarActivation } from '../runtimes/wasm/solar-abi.mjs';
 import { validateSolarFallbackFacts } from '../runtimes/wasm/solar-schedule.mjs';
@@ -84,19 +86,11 @@ export function validateScenario(scenario, manifest) {
     if (!Array.isArray(scenario.capabilities)) throw new Error('capabilities: expected array');
     if (!manifest.adaptPolicy && !manifest.strategies) throw new Error('capabilities require an adapt control');
   }
-  const hasSolar = manifest.format !== 'GhostFlow/control-v15' && (manifest.schedules?.some(schedule => schedule.kind === 'solar') ?? false);
+  const hasContext = contextManifest(manifest);
+  const hasSolar = !hasContext && (manifest.schedules?.some(schedule => schedule.kind === 'solar') ?? false);
   const hasDaily = manifest.schedules?.some(schedule => schedule.kind === 'daily') ?? false;
   const hasDailySlots = manifest.schedules?.some(schedule => schedule.kind === 'daily-slots') ?? false;
   const hasCivilSchedule = hasDaily || hasDailySlots;
-  const hasContext = manifest.format === 'GhostFlow/control-v10'
-    || manifest.format === 'GhostFlow/control-v13'
-    || manifest.format === 'GhostFlow/control-v14'
-    || manifest.format === 'GhostFlow/control-v15'
-    || manifest.format === 'GhostFlow/control-v18'
-    || manifest.format === 'GhostFlow/control-v21'
-    || manifest.format === 'GhostFlow/control-v26'
-    || manifest.format === 'GhostFlow/control-v28'
-    || manifest.format === 'GhostFlow/control-v12' && !hasSolar;
   if (hasContext) {
     if (scenario.context === undefined) throw new Error('context control requires explicit context activation');
     encodeContextActivation(scenario.context);
@@ -383,21 +377,20 @@ export function loadVerifiedArtifact(artifactPath) {
   const manifest = JSON.parse(fs.readFileSync(`${artifactPath}.manifest.json`, 'utf8'));
   const map = JSON.parse(fs.readFileSync(`${artifactPath}.map.json`, 'utf8'));
   const document = verifyArtifactSourceMap(map, artifactBytes, { manifest });
-  if (!/^GhostFlow\/control-v(?:[1-9]|10|12|13|14|15|18|21|26|27|28)$/u.test(manifest.format)) throw new Error('artifact must be an executable control artifact');
+  if (manifest.format !== UNIFIED_FORMAT && !/^GhostFlow\/control-v(?:[1-9]|10|12|13|14|15|18|19|20|21|23|24|26|27|28)$/u.test(manifest.format)) throw new Error('artifact must be an executable control artifact');
   if (manifest.bytecodeSha256 !== sha256(artifactBytes)) throw new Error('artifact SHA-256 mismatch');
   return { artifactBytes, manifest, map, document };
 }
 
 /** The actual runner selected by runScenario for this manifest and scenario. */
 export function scenarioExecutionBackend(manifest, scenario) {
-  const conditioned = (manifest.sensors?.length ?? 0) > 0
+  const conditioned = manifest.format === UNIFIED_FORMAT || contextManifest(manifest) || (manifest.sensors?.length ?? 0) > 0
     || (manifest.accounting?.bindings?.length ?? 0) > 0
     || (scenario.actuatorBindings?.length ?? 0) > 0
     || manifest.schedules?.some(schedule => schedule.kind === 'solar')
     || manifest.schedules?.some(schedule => schedule.kind === 'daily')
     || manifest.schedules?.some(schedule => schedule.kind === 'daily-slots')
     || (manifest.naturalConditions?.length ?? 0) > 0
-    || ['GhostFlow/control-v10', 'GhostFlow/control-v12', 'GhostFlow/control-v13', 'GhostFlow/control-v14', 'GhostFlow/control-v15', 'GhostFlow/control-v18'].includes(manifest.format)
     || manifest.schedules?.some(schedule => ['periodic','cron','tide'].includes(schedule.kind))
     || manifest.signals?.some(signal => signal.kind === 'after-event');
   const host = conditioned

@@ -7,9 +7,9 @@ import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
 // Executable target contract, initially RED. The compiler rejection is not
 // caught: accepting syntax alone must still fail the manifest/runtime assertions.
 const filename = 'true-for-certified.input-v1.ghost.md';
-async function compile() {
+async function compile(prefix = '') {
   const source = await fs.readFile(new URL(`./fixtures/${filename}`, import.meta.url), 'utf8');
-  return compileSource(source, { filename });
+  return compileSource(prefix + source, { filename });
 }
 const intervalInputs = Object.fromEntries(
   ['present', 'epoch', 'id', 'start', 'end', 'value', 'quality', 'fault']
@@ -50,8 +50,11 @@ test('true_for literate artifact declares certified interval bindings and a Bool
   assert.equal(artifact.manifest.timers.length, 0, 'certificates are not scan timers');
 });
 
-test('true_for public runtime uses explicit Driver intervals and reaches the exact duration boundary', async t => {
-  const artifact = await compile();
+test('true_for public runtime uses explicit Driver intervals and reaches the exact duration boundary', t => checkBoundary(t, ''));
+test('GFB30 true_for reaches the exact Driver interval boundary', t => checkBoundary(t, '<!-- ghostflow:gfb30 -->\n'));
+
+async function checkBoundary(t, prefix) {
+  const artifact = await compile(prefix);
   const expected = descriptor(artifact);
   assert.deepEqual(artifact.manifest.signals, [expected]);
   const sourceTag = expected.sources[0].tag;
@@ -67,7 +70,7 @@ test('true_for public runtime uses explicit Driver intervals and reaches the exa
   }]);
   const absent = runtime.step({ nowMs: 300_001 });
   assert.equal(absent.vm.safe.alarm, false, 'clock-only tick supplies no measured interval');
-});
+}
 
 test('true_for point samples alone never satisfy certified duration', async t => {
   const artifact = await compile();

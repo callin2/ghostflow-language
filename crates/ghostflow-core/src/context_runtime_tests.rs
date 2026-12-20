@@ -777,6 +777,7 @@ fn module(descriptor: PulseDescriptor, natural: bool) -> Module {
         inputs.push(field("rhs", Value::Int(1)));
     }
     Module {
+        budget: None,
         resource_policy: None,
         continuous_resource: None,
         lifecycle: None,
@@ -913,6 +914,383 @@ fn periodic_facts() -> context_runtime::Facts {
             rows: vec![],
         }],
         ..Default::default()
+    }
+}
+
+mod sequential {
+    use super::*;
+    use settings_stream::ConfigValue;
+    const MIN: u64 = 60_000;
+    const DAY: u64 = 1440 * MIN;
+    const SLOTS: &str = "TimeSlots<60000ms,8>";
+
+    fn runtime(compact: bool, slots: bool) -> Runtime {
+        let mut program = periodic();
+        if slots {
+            program.format_version = 20;
+            let strategy = &mut program.schedules.as_mut().unwrap().strategies[0];
+            let PulseDescriptor::Config(c) = &mut strategy.schedules[1] else {
+                panic!()
+            };
+            c.kind = 3;
+            c.semantic_type = SLOTS.into();
+            c.initial = ConfigValue::Slots((1..=8).map(|key| (key, key as u16 * 60)).collect());
+            c.bounds = None;
+            c.grid_ms = MIN;
+            c.capacity = 8;
+            c.ok_input = u16::MAX;
+            c.value_input = u16::MAX;
+            c.fault_input = u16::MAX;
+            let PulseDescriptor::Context(s) = &mut strategy.schedules[0] else {
+                panic!()
+            };
+            s.definition = ScheduleDefinition::ConfigDailySlots {
+                config_id: 6,
+                timezone: "UTC".into(),
+                setting: "interval".into(),
+                operator_editable: true,
+                grid_ms: MIN,
+                capacity: 8,
+                initial_minutes: (1..=8).map(|i| i * 60).collect(),
+                range_duration_ms: Some(10 * MIN),
+                dst_missing: 0,
+                dst_repeated: 0,
+            };
+        }
+        activate(program, compact)
+    }
+    fn activate(program: Module, compact: bool) -> Runtime {
+        let mut r = Runtime::new(4);
+        r.install(program, false);
+        r.activate_with_context(&context_runtime::Activation {
+            boot_epoch: 1,
+            terminal_capacity: 32,
+            bindings: vec![],
+        })
+        .unwrap();
+        if compact {
+            r.enable_sequential_operator_settings().unwrap();
+        }
+        r
+    }
+    fn edit(n: u64, v: ConfigValue) -> SettingsEvent {
+        SettingsEvent {
+            program_fingerprint: 85,
+            origin: SettingsOrigin::OperatorEdit,
+            event_id: format!("operator-{n}"),
+            base_revision: n,
+            position: n + 1,
+            changes: vec![SettingChange {
+                id: 6,
+                semantic_type: if matches!(v, ConfigValue::Slots(_)) {
+                    SLOTS
+                } else {
+                    "Duration"
+                }
+                .into(),
+                result: Ok(v),
+            }],
+        }
+    }
+    fn tick(r: &mut Runtime, mono: u64, wall: u64, mut event: Option<SettingsEvent>) -> Result<()> {
+        inputs(r, 1, mono, Some(1));
+        if let Some(e) = &mut event {
+            e.position = r.next_tick;
+        }
+        let mut f = periodic_facts();
+        f.schedules[0].coverage_end_ms = 253_402_300_800_000;
+        f.settings = event;
+        r.tick_with_context(clock(1, mono, wall), &f).map(|_| ())
+    }
+    fn scalar(n: u64) -> SettingsEvent {
+        edit(n, ConfigValue::Scalar(Value::Number(20.0 + (n % 2) as f64)))
+    }
+    #[test]
+    fn settings_migrate_all_prefixes_and_reject_replay() {
+        let mut old = runtime(false, false);
+        let mut r = runtime(true, false);
+        let size = r.context_checkpoint().unwrap().len();
+        for n in 0..=32 {
+            let bytes = old.context_checkpoint().unwrap();
+            r = runtime(true, false);
+            r.restore_context_checkpoint(&bytes).unwrap();
+            assert_eq!(r.context_settings_revision(), Some(n));
+            assert_eq!(r.context_checkpoint().unwrap().len(), size);
+            if n < 32 {
+                tick(&mut old, n, 1, Some(scalar(n))).unwrap();
+            }
+        }
+        assert!(tick(&mut old, 32, 1, Some(scalar(32))).is_err());
+        let mut invalid = old.context_checkpoint().unwrap();
+        let at = invalid
+            .windows(10)
+            .position(|w| w == b"operator-0")
+            .unwrap();
+        invalid[at] = b'X';
+        checkpoint_checksum(&mut invalid);
+        assert!(runtime(true, false)
+            .restore_context_checkpoint(&invalid)
+            .is_err());
+        for n in 32..1000 {
+            let event = scalar(n);
+            r.preflight_operator_settings(&event.changes, None).unwrap();
+            tick(&mut r, n, 1, Some(event)).unwrap();
+            assert_eq!(r.context_settings_revision(), Some(n + 1));
+            assert_eq!(r.context_checkpoint().unwrap().len(), size);
+        }
+        let bytes = r.context_checkpoint().unwrap();
+        eprintln!("1000 settings: {size} bytes");
+        let mut reboot = runtime(true, false);
+        assert!(runtime(false, false)
+            .restore_context_checkpoint(&bytes)
+            .is_err());
+        reboot.restore_context_checkpoint(&bytes).unwrap();
+        assert!(reboot
+            .restore_context_checkpoint(&old.context_checkpoint().unwrap())
+            .is_err());
+        for owner in [&mut r, &mut reboot] {
+            let mut reused = scalar(1000);
+            reused.event_id = "operator-0".into();
+            let mut other = scalar(1000);
+            other.origin = SettingsOrigin::TemporaryReturn;
+            let bad = edit(1000, ConfigValue::Scalar(Value::Number(0.5)));
+            assert!(owner
+                .preflight_operator_settings(&bad.changes, None)
+                .is_err());
+            for e in [scalar(0), reused, other, bad] {
+                assert!(tick(owner, 1001, 1, Some(e)).is_err());
+                assert_eq!(owner.context_checkpoint().unwrap(), bytes);
+            }
+            tick(owner, 1001, 1, Some(scalar(1000))).unwrap();
+        }
+    }
+
+    #[test]
+    fn mixed_batch_is_atomic_even_when_grid_math_overflows() {
+        let mut program = periodic();
+        let strategy = &mut program.schedules.as_mut().unwrap().strategies[0];
+        let PulseDescriptor::Config(mut second) = strategy.schedules[1].clone() else {
+            panic!()
+        };
+        second.id = 8;
+        second.name = "threshold".into();
+        second.semantic_type = "Number".into();
+        second.initial = ConfigValue::Scalar(Value::Number(0.0));
+        second.bounds = Some((
+            Value::Number(0.0),
+            Value::Number(f64::MAX),
+            Value::Number(0.5),
+        ));
+        second.ok_input = 6;
+        second.value_input = 7;
+        second.fault_input = 8;
+        program.inputs.extend([
+            field("__gf_config_8_ok", Value::Bool(true)),
+            field("__gf_config_8_value", Value::Number(0.0)),
+            field("__gf_config_8_fault", Value::Number(0.0)),
+        ]);
+        strategy.schedules.push(PulseDescriptor::Config(second));
+        strategy
+            .prelude
+            .push(schedule_vm::PreludeEntry::Schedule(2));
+        let mut r = activate(program, true);
+        let before = r.context_checkpoint().unwrap();
+        let mut event = scalar(0);
+        event.changes.push(event.changes[0].clone());
+        assert!(r.preflight_operator_settings(&event.changes, None).is_err());
+        event.changes[1] = SettingChange {
+            id: 8,
+            semantic_type: "Number".into(),
+            result: Ok(ConfigValue::Scalar(Value::Number(f64::MAX))),
+        };
+        assert!(r.preflight_operator_settings(&event.changes, None).is_err());
+        assert!(tick(&mut r, 0, 1, Some(event.clone())).is_err());
+        assert_eq!(r.context_checkpoint().unwrap(), before);
+        event.changes[1].result = Ok(ConfigValue::Scalar(Value::Number(0.5)));
+        r.preflight_operator_settings(&event.changes, None).unwrap();
+        assert_eq!(r.context_checkpoint().unwrap(), before);
+        tick(&mut r, 0, 1, Some(event)).unwrap();
+        assert_eq!(r.context_settings_revision(), Some(1));
+        assert_eq!(r.context_scalar_setting(8), Some(Value::Number(0.5)));
+    }
+
+    #[test]
+    fn exact_revision_limit_never_wraps() {
+        let mut r = runtime(true, false);
+        tick(&mut r, 0, 1, Some(scalar(0))).unwrap();
+        let mut bytes = r.context_checkpoint().unwrap();
+        let pos = bytes.windows(6).position(|w| w == b"OPSEQ\x01").unwrap();
+        let max = 9_007_199_254_740_991u64;
+        for offset in [pos - 8, pos + 20] {
+            bytes[offset..offset + 8].copy_from_slice(&(max - 1).to_le_bytes());
+        }
+        checkpoint_checksum(&mut bytes);
+        let mut reboot = runtime(true, false);
+        reboot.restore_context_checkpoint(&bytes).unwrap();
+        tick(&mut reboot, 0, 1, Some(scalar(max - 1))).unwrap();
+        assert!(tick(&mut reboot, 1, 1, Some(scalar(max))).is_err());
+        assert_eq!(reboot.context_settings_revision(), Some(max));
+    }
+
+    #[test]
+    fn scalar_elapsed_day_stays_closed_across_edit_and_reboot() {
+        let mut p = periodic();
+        p.format_version = 19;
+        let strategy = &mut p.schedules.as_mut().unwrap().strategies[0];
+        let PulseDescriptor::Config(c) = &mut strategy.schedules[1] else {
+            panic!()
+        };
+        c.semantic_type = "TimeOfDay".into();
+        let PulseDescriptor::Context(s) = &mut strategy.schedules[0] else {
+            panic!()
+        };
+        let ScheduleDefinition::Periodic { every, .. } = &s.definition else {
+            panic!()
+        };
+        s.definition = ScheduleDefinition::UtcRange {
+            starts_ms: vec![10],
+            duration_ms: 5,
+            start: every.clone(),
+            duration: DurationSetting {
+                id: 0,
+                name: String::new(),
+                operator_editable: false,
+                initial_ms: 5,
+                min_ms: 5,
+                max_ms: 5,
+                step_ms: 1,
+            },
+        };
+        let mut r = activate(p.clone(), true);
+        for d in 0..100 {
+            tick(&mut r, d * DAY, d * DAY + 15, None).unwrap();
+        }
+        let mut change = scalar(0);
+        change.changes[0].semantic_type = "TimeOfDay".into();
+        tick(&mut r, 99 * DAY + 1, 99 * DAY + 16, Some(change)).unwrap();
+        let mut reboot = activate(p, true);
+        reboot
+            .restore_context_checkpoint(&r.context_checkpoint().unwrap())
+            .unwrap();
+        tick(&mut reboot, 0, 99 * DAY + 20, None).unwrap();
+        assert!(!reboot.context_live_range(7).unwrap().active);
+        tick(&mut reboot, DAY, 100 * DAY + 20, None).unwrap();
+        assert!(reboot.context_live_range(7).unwrap().active);
+    }
+
+    #[test]
+    fn eight_ranges_per_day_migrate_and_rewind() {
+        let mut r = runtime(false, true);
+        let mut size = 0;
+        for day in 1..=365 {
+            for key in 1..=8 {
+                let at = day * DAY + key * 60 * MIN;
+                tick(&mut r, at, at, None).unwrap();
+                let bytes = r.context_checkpoint().unwrap();
+                if day == 4 && key == 8 {
+                    r = runtime(true, true);
+                    r.restore_context_checkpoint(&bytes).unwrap();
+                    size = r.context_checkpoint().unwrap().len();
+                    assert!(!r.context_live_range(7).unwrap().active);
+                } else if day > 4 {
+                    let view = r.context_live_range(7).unwrap();
+                    assert!(view.active && view.consumed(day, key));
+                    assert_eq!(view.occurrence.unwrap().planned_wall_ms, at);
+                    assert_eq!(bytes.len(), size);
+                }
+            }
+        }
+        eprintln!("2920 Range occurrences: {size} bytes");
+        let bytes = r.context_checkpoint().unwrap();
+        let mut reboot = runtime(true, true);
+        reboot.restore_context_checkpoint(&bytes).unwrap();
+        let mut corrupt = bytes.clone();
+        let pos = corrupt
+            .windows(9)
+            .position(|w| w == b"GFES\x06GFRG")
+            .unwrap()
+            + 10
+            + 2
+            + 8 * 10
+            + 8
+            + 2
+            + 2;
+        corrupt[pos..pos + 8].fill(0);
+        checkpoint_checksum(&mut corrupt);
+        assert!(runtime(true, true)
+            .restore_context_checkpoint(&corrupt)
+            .is_err());
+        for owner in [&mut r, &mut reboot] {
+            tick(owner, 366 * DAY, DAY + 60 * MIN, None).unwrap();
+            assert!(!owner.context_live_range(7).unwrap().active);
+            assert_eq!(owner.context_checkpoint().unwrap(), bytes);
+            tick(owner, 367 * DAY, 366 * DAY + 60 * MIN, None).unwrap();
+            assert!(owner.context_live_range(7).unwrap().active);
+        }
+    }
+
+    #[test]
+    fn retime_midnight_and_key_churn() {
+        let mut r = runtime(true, true);
+        let slots = |n, rows| edit(n, ConfigValue::Slots(rows));
+        for rows in [
+            vec![(1, 60), (2, 65)],
+            vec![(9, 60)],
+            vec![(1, 60), (1, 80)],
+            vec![(0, 1440)],
+        ] {
+            assert!(r
+                .preflight_operator_settings(&slots(0, rows).changes, Some(0))
+                .is_err());
+        }
+        let first = slots(0, vec![(1, 1437)]);
+        assert!(r.preflight_operator_settings(&first.changes, None).is_err());
+        r.preflight_operator_settings(&first.changes, Some(0))
+            .unwrap();
+        tick(&mut r, 0, 0, Some(first)).unwrap();
+        tick(&mut r, 1437 * MIN, 1437 * MIN, None).unwrap();
+        tick(
+            &mut r,
+            1438 * MIN,
+            1438 * MIN,
+            Some(slots(1, vec![(1, 1439)])),
+        )
+        .unwrap();
+        assert!(r.context_live_range(7).unwrap().paused);
+        tick(&mut r, 1439 * MIN, 1439 * MIN, None).unwrap();
+        assert!(r.context_live_range(7).unwrap().active);
+        tick(&mut r, DAY, DAY, None).unwrap();
+        assert!(r.context_live_range(7).unwrap().active);
+        let mut reboot = runtime(true, true);
+        reboot
+            .restore_context_checkpoint(&r.context_checkpoint().unwrap())
+            .unwrap();
+        tick(&mut reboot, 0, DAY, None).unwrap();
+        assert!(!reboot.context_live_range(7).unwrap().active);
+        tick(&mut r, DAY + 9 * MIN, DAY + 9 * MIN, None).unwrap();
+        assert!(!r.context_live_range(7).unwrap().active);
+        let mut size = 0;
+        for n in 2..1002 {
+            let t = n * DAY;
+            tick(&mut r, t, t, Some(slots(n, vec![(0, 60)]))).unwrap();
+            tick(&mut r, t + 60 * MIN, t + 60 * MIN, None).unwrap();
+            assert!(r.context_live_range(7).unwrap().consumed(n, n + 7));
+            assert!(r
+                .preflight_operator_settings(
+                    &slots(n + 1, vec![(0, 60)]).changes,
+                    Some(t + 61 * MIN)
+                )
+                .is_err());
+            tick(&mut r, t + 70 * MIN, t + 70 * MIN, None).unwrap();
+            let len = r.context_checkpoint().unwrap().len();
+            if n == 2 {
+                size = len;
+            }
+            assert_eq!(len, size);
+        }
+        assert!(r
+            .preflight_operator_settings(&slots(1002, vec![(1, 90)]).changes, Some(1002 * DAY))
+            .is_err());
     }
 }
 
@@ -1153,6 +1531,8 @@ fn rejected_vm_scan_rolls_back_live_event_then_durable_restore_keeps_accepted_ph
     let accepted = runtime.tick_with_context(clock(1, 1, 100), &facts).unwrap();
     assert_eq!(accepted.requested_intents["allowed"], Value::Bool(false));
     let state = runtime.context_state_json().unwrap();
+    let fingerprint = runtime.context_program_fingerprint().unwrap();
+    assert!(state.contains(&format!("\"programFingerprint\":\"{fingerprint:016x}\"")));
     assert!(state.contains("\"settingsRevision\":1"));
     assert!(state.contains("\"emissionRevision\":1"));
     assert!(!state.contains("\"sourceRevision\":1"));

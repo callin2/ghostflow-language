@@ -1,0 +1,23 @@
+{
+  "timezone": "Asia/Seoul",
+  "permit": true,
+  "frames": [
+    { "wallMs": 1797260459940, "button": false, "lamp": false },
+    { "wallMs": 1797260459950, "button": true,  "lamp": false },
+    { "wallMs": 1797260459960, "button": true,  "enabled": true, "lamp": true },
+    { "wallMs": 1797260459970, "button": false, "lamp": false },
+    { "wallMs": 1797260460000, "button": false, "event": "visit", "lamp": false },
+    { "wallMs": 1797287958855, "button": false, "lamp": false },
+    { "wallMs": 1797287958865, "button": false, "lamp": false },
+    { "wallMs": 1797287958875, "button": false, "event": "rise", "lamp": true },
+    { "wallMs": 1797287958885, "button": false, "lamp": false },
+    { "wallMs": 1797322482502, "button": false, "lamp": false },
+    { "wallMs": 1797322482512, "button": false, "lamp": false },
+    { "wallMs": 1797322482522, "button": false, "event": "set", "lamp": true },
+    { "wallMs": 1797322482532, "button": false, "lamp": false },
+    { "wallMs": 1797346859980, "button": false, "lamp": false },
+    { "wallMs": 1797346859990, "button": false, "lamp": false },
+    { "wallMs": 1797346860000, "button": false, "event": "visit", "lamp": true },
+    { "wallMs": 1797346860010, "button": false, "lamp": false }
+  ]
+}

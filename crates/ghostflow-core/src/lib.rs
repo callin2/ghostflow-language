@@ -1,6 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
+macro_rules! CONTEXT_FORMATS {
+    () => { 11..=16 | 18..=21 | 23 | 24 | 26 | 28 | 30 };
+}
+
 pub mod accounting;
 pub mod after_event;
 pub mod alarm_stream;
@@ -65,6 +69,7 @@ impl Type {
             3 if matches!(
                 format_version,
                 2 | 3
+                    | 30
                     | 4
                     | 5
                     | 6
@@ -187,6 +192,7 @@ struct Constraint {
 
 #[derive(Clone)]
 pub struct Module {
+    budget: Option<Box<rolling_output_policy::RollingOutputPolicyDescriptor>>,
     fingerprint: u64,
     bytecode_sha256: [u8; 32],
     format_version: u16,
@@ -226,6 +232,25 @@ impl Module {
             return Err(Error::new("invalid GFB1 magic"));
         }
         let format_version = reader.u16()?;
+        let features = if format_version == 30 {
+            let bits = reader.u8()?;
+            if bits & 4 != 0 && bits & 11 == 0
+                || bits & 48 != 0 && !matches!(bits, 16 | 32)
+                || bits & 64 != 0 && bits & 132 != 0
+            {
+                return Err(Error::new("unsupported GFB30 requirements"));
+            }
+            bits
+        } else {
+            0
+        };
+        let budget = if features & 4 != 0 {
+            Some(Box::new(
+                rolling_output_policy::RollingOutputPolicyDescriptor::read_group(&mut reader)?,
+            ))
+        } else {
+            None
+        };
         // Lifecycle is an envelope; Range formats 19, 20 and 21 remain modules.
         if format_version == 22 {
             let inner_length = reader.u32()? as usize;
@@ -233,7 +258,10 @@ impl Module {
                 return Err(Error::new("lifecycle base byte limit exceeded"));
             }
             let inner = reader.take(inner_length)?.to_vec();
-            if matches!(inner.get(4..6), Some([17, 0]) | Some([22, 0])) {
+            if matches!(
+                inner.get(4..6),
+                Some([17, 0]) | Some([22, 0]) | Some([30, 0])
+            ) {
                 return Err(Error::new("nested GFB wrapper is unsupported"));
             }
             let reason_name = reader.string()?;
@@ -329,6 +357,7 @@ impl Module {
         if !matches!(
             format_version,
             1 | 2
+                | 30
                 | 3
                 | 4
                 | 5
@@ -409,82 +438,13 @@ impl Module {
             });
         }
 
-        let mut temporal = if matches!(
-            format_version,
-            4 | 5
-                | 6
-                | 8
-                | 9
-                | 11
-                | 12
-                | 13
-                | 14
-                | 15
-                | 16
-                | 18
-                | 19
-                | 20
-                | 21
-                | 23
-                | 24
-                | 26
-                | 27
-                | 28
-        ) {
-            Some(temporal_vm::TemporalRequirements::load_header(
-                &mut reader,
-                &inputs,
-                format_version >= 5,
-            )?)
-        } else {
-            None
-        };
-        let mut schedules = matches!(
-            format_version,
-            5 | 6
-                | 8
-                | 9
-                | 11
-                | 12
-                | 13
-                | 14
-                | 15
-                | 16
-                | 18
-                | 19
-                | 20
-                | 21
-                | 23
-                | 24
-                | 26
-                | 27
-                | 28
-        )
-        .then(|| schedule_vm::ScheduleRequirements {
-            strategies: Vec::new(),
-        });
-        let mut true_fors = (format_version == 6).then(|| true_for_vm::TrueForRequirements {
-            strategies: Vec::new(),
-        });
-        let strategy_count = reader.u16()? as usize;
-        if strategy_count == 0 || strategy_count > MAX_STRATEGIES {
-            return Err(Error::new("invalid strategy count"));
-        }
-        let mut has_int_expression = false;
-        let mut strategies = Vec::with_capacity(strategy_count);
-        names.clear();
-        for _ in 0..strategy_count {
-            let strategy_name = reader.string()?;
-            if !names.insert(strategy_name.clone()) {
-                return Err(Error::new("duplicate strategy"));
-            }
-            let priority = reader.i32()?;
-            let query = reader.blob()?;
-            verify_query(&query, format_version)?;
-
-            let (windows, schedule_count, true_for_count, mut result_trace_bound) = if matches!(
+        let has_prelude = format_version != 30 || features & 59 != 0;
+        let mut temporal = if has_prelude
+            && matches!(
                 format_version,
-                5 | 6
+                4 | 5
+                    | 30
+                    | 6
                     | 8
                     | 9
                     | 11
@@ -503,6 +463,83 @@ impl Module {
                     | 27
                     | 28
             ) {
+            Some(temporal_vm::TemporalRequirements::load_header(
+                &mut reader,
+                &inputs,
+                format_version >= 5,
+            )?)
+        } else {
+            None
+        };
+        let mut schedules = (has_prelude
+            && matches!(
+                format_version,
+                5 | 6
+                    | 30
+                    | 8
+                    | 9
+                    | 11
+                    | 12
+                    | 13
+                    | 14
+                    | 15
+                    | 16
+                    | 18
+                    | 19
+                    | 20
+                    | 21
+                    | 23
+                    | 24
+                    | 26
+                    | 27
+                    | 28
+            ))
+        .then(|| schedule_vm::ScheduleRequirements {
+            strategies: Vec::new(),
+        });
+        let mut true_fors =
+            (format_version == 6 || features & 32 != 0).then(|| true_for_vm::TrueForRequirements {
+                strategies: Vec::new(),
+            });
+        let strategy_count = reader.u16()? as usize;
+        if strategy_count == 0 || strategy_count > MAX_STRATEGIES {
+            return Err(Error::new("invalid strategy count"));
+        }
+        let mut has_int_expression = false;
+        let mut strategies = Vec::with_capacity(strategy_count);
+        names.clear();
+        for _ in 0..strategy_count {
+            let strategy_name = reader.string()?;
+            if !names.insert(strategy_name.clone()) {
+                return Err(Error::new("duplicate strategy"));
+            }
+            let priority = reader.i32()?;
+            let query = reader.blob()?;
+            verify_query(&query, format_version)?;
+
+            let (windows, schedule_count, true_for_count, mut result_trace_bound) = if has_prelude
+                && matches!(
+                    format_version,
+                    5 | 6
+                        | 30
+                        | 8
+                        | 9
+                        | 11
+                        | 12
+                        | 13
+                        | 14
+                        | 15
+                        | 16
+                        | 18
+                        | 19
+                        | 20
+                        | 21
+                        | 23
+                        | 24
+                        | 26
+                        | 27
+                        | 28
+                ) {
                 let loaded = schedule_vm::load_prelude(
                     &mut reader,
                     &inputs,
@@ -512,6 +549,9 @@ impl Module {
                 )?;
                 let schedule_count = loaded.schedules.len();
                 let true_for_count = loaded.true_fors.len();
+                if format_version == 30 && (true_for_count > 0) != (features & 32 != 0) {
+                    return Err(Error::new("certified interval requirement mismatch"));
+                }
                 if let Some(requirements) = &mut true_fors {
                     requirements.strategies.push(true_for_vm::TrueForStrategy {
                         name: strategy_name.clone(),
@@ -933,10 +973,47 @@ impl Module {
         {
             return Err(Error::new("GFB format 26 requires weekday conditions"));
         }
-        let objective_count = if matches!(
-            format_version,
-            7 | 11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-        ) {
+        if format_version == 30 {
+            let [strategy] = strategies.as_slice() else {
+                return Err(Error::new("GFB30 requires one strategy"));
+            };
+            let mut actual = features & (4 | 32 | 64);
+            if inputs.iter().any(|f| f.name.starts_with("__gf_output_")) {
+                actual |= 128;
+            }
+            if temporal
+                .as_ref()
+                .is_some_and(|t| !t.strategies[0].windows.is_empty())
+            {
+                actual |= 16;
+            }
+            for item in schedules.iter().flat_map(|s| &s.strategies[0].schedules) {
+                actual |= match item {
+                    schedule_vm::PulseDescriptor::Config(_) => 1,
+                    schedule_vm::PulseDescriptor::Context(_)
+                    | schedule_vm::PulseDescriptor::Natural(_)
+                    | schedule_vm::PulseDescriptor::Calendar(_) => 2,
+                    schedule_vm::PulseDescriptor::Weekday(_) => 8,
+                    _ => return Err(Error::new("unsupported GFB30 descriptor")),
+                };
+            }
+            if actual != features
+                || features & 48 == 0 && temporal.as_ref().is_some_and(|t| !t.roots.is_empty())
+                || budget.is_some()
+                    && (!(1..=8).contains(&strategy.intents.len())
+                        || strategy
+                            .intents
+                            .iter()
+                            .any(|i| i.value_type != Type::Bool || i.name == "all_outputs"))
+            {
+                return Err(Error::new("inconsistent GFB30 requirements"));
+            }
+        }
+        let objective_count = if features & 64 != 0
+            || matches!(
+                format_version,
+                7 | 11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
+            ) {
             reader.u16()?
         } else {
             0
@@ -952,7 +1029,9 @@ impl Module {
                 "At Window profile cannot contain PID objectives"
             }));
         }
-        if objective_count > 1 || format_version == 7 && objective_count != 1 {
+        if objective_count > 1
+            || (format_version == 7 || features & 64 != 0) && objective_count != 1
+        {
             return Err(Error::new("invalid objective count"));
         }
         let objective = if objective_count == 1 {
@@ -963,24 +1042,22 @@ impl Module {
                 &mut reader,
                 &inputs,
                 &strategies,
-                matches!(
-                    format_version,
-                    11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-                ),
+                features & 11 != 0
+                    || matches!(format_version, 11..=16 | 18..=21 | 23 | 24 | 26 | 28),
             )?;
-            if matches!(
-                format_version,
-                11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-            ) && !schedules.as_ref().is_some_and(|requirements| {
-                requirements.strategies.iter().all(|strategy| {
-                    strategy.schedules.iter().any(|entry| {
-                        matches!(entry, schedule_vm::PulseDescriptor::Config(config)
+            if (features & 11 != 0
+                || matches!(format_version, 11..=16 | 18..=21 | 23 | 24 | 26 | 28))
+                && !schedules.as_ref().is_some_and(|requirements| {
+                    requirements.strategies.iter().all(|strategy| {
+                        strategy.schedules.iter().any(|entry| {
+                            matches!(entry, schedule_vm::PulseDescriptor::Config(config)
                         if config.semantic_type == "Temperature"
                             && config.value_input == descriptor.target_input
                             && Some(config.ok_input) == descriptor.target_ok_input)
+                        })
                     })
                 })
-            }) {
+            {
                 return Err(Error::new(
                     "objective target must bind a Temperature config Result",
                 ));
@@ -992,7 +1069,32 @@ impl Module {
         if !reader.finished() {
             return Err(Error::new("trailing module bytes"));
         }
+        let lifecycle = if format_version == 30
+            && inputs
+                .iter()
+                .any(|i| matches!(i.name.as_str(), "restart_reason" | "restart_event"))
+        {
+            if !inputs
+                .iter()
+                .any(|i| i.name == "restart_reason" && i.value_type == Type::Number)
+                || !inputs
+                    .iter()
+                    .any(|i| i.name == "restart_event" && i.value_type == Type::Bool)
+            {
+                return Err(Error::new("incomplete GFB30 restart inputs"));
+            }
+            Some(LifecycleDescriptor {
+                restart_reason_input: "restart_reason".into(),
+                restart_reason_members: ["PowerOn", "Brownout", "Watchdog", "Software", "Unknown"]
+                    .map(String::from)
+                    .into(),
+                restart_event_input: "restart_event".into(),
+            })
+        } else {
+            None
+        };
         Ok(Self {
+            budget,
             fingerprint,
             bytecode_sha256,
             format_version,
@@ -1008,7 +1110,7 @@ impl Module {
             objective,
             resource_policy: None,
             continuous_resource: None,
-            lifecycle: None,
+            lifecycle,
         })
     }
 
@@ -1018,6 +1120,10 @@ impl Module {
 
     pub fn lifecycle(&self) -> Option<&LifecycleDescriptor> {
         self.lifecycle.as_ref()
+    }
+
+    pub fn output_budget(&self) -> Option<&rolling_output_policy::RollingOutputPolicyDescriptor> {
+        self.budget.as_deref()
     }
 
     /// Base module GFB format, excluding an outer compiler metadata envelope.
@@ -1521,6 +1627,14 @@ impl Runtime {
         &mut self,
         activation: &context_runtime::Activation,
     ) -> Result<()> {
+        self.activate_bound_context(activation, None)
+    }
+
+    pub fn activate_bound_context(
+        &mut self,
+        activation: &context_runtime::Activation,
+        binding: Option<(&accounting::RollingOutputOwner, u32)>,
+    ) -> Result<()> {
         if self.active_strategy.is_some()
             || self.solar_runtime.is_some()
             || self.context_runtime.is_some()
@@ -1533,10 +1647,22 @@ impl Runtime {
             .module
             .as_ref()
             .ok_or_else(|| Error::new("no module installed"))?;
-        if !matches!(
-            module.format_version,
-            11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-        ) {
+        match (module.output_budget(), binding) {
+            (None, None) => (),
+            (Some(d), Some((owner, id)))
+                if owner.policy()
+                    == (accounting::RollingOutputPolicy {
+                        resource_id: id,
+                        window_ms: d.window_ms,
+                        limit_ms: d.limit_ms,
+                        reserve_ms: d.reserve_ms,
+                    }) =>
+            {
+                ()
+            }
+            _ => return Err(Error::new("missing or mismatched GFB30 physical owner")),
+        }
+        if !matches!(module.format_version, CONTEXT_FORMATS!()) || module.true_fors.is_some() {
             return Err(Error::new("context activation requires context bytecode"));
         }
         if module
@@ -1581,12 +1707,11 @@ impl Runtime {
         clock: schedule_clock::ClockSnapshot<'_>,
         facts: &context_runtime::Facts,
     ) -> Result<&TickRecord> {
-        if !self.module.as_ref().is_some_and(|m| {
-            matches!(
-                m.format_version,
-                11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-            )
-        }) {
+        if !self
+            .module
+            .as_ref()
+            .is_some_and(|m| matches!(m.format_version, CONTEXT_FORMATS!()))
+        {
             return Err(Error::new("context facts require context bytecode"));
         }
         self.tick_inner(None, Some((clock, facts)), None)
@@ -1600,7 +1725,7 @@ impl Runtime {
         let module = self
             .module
             .as_ref()
-            .filter(|module| module.format_version == 28)
+            .filter(|module| matches!(module.format_version, 28 | 30))
             .ok_or_else(|| Error::new("UTC Daily context profile required"))?;
         let selected = self
             .active_strategy
@@ -1646,6 +1771,24 @@ impl Runtime {
 
     pub fn context_settings_revision(&self) -> Option<u64> {
         Some(self.context_runtime.as_ref()?.settings_revision())
+    }
+
+    /// Identity for settings submitted before the first scan, without formatting the full state.
+    pub fn context_program_fingerprint(&self) -> Result<u64> {
+        let module = self
+            .module
+            .as_ref()
+            .ok_or_else(|| Error::new("no module installed"))?;
+        self.active_strategy
+            .ok_or_else(|| Error::new("context is not active"))?;
+        module
+            .schedules
+            .as_ref()
+            .ok_or_else(|| Error::new("no context requirements"))?;
+        self.context_runtime
+            .as_ref()
+            .ok_or_else(|| Error::new("no context runtime"))?;
+        Ok(module.fingerprint)
     }
 
     pub fn context_state_json(&self) -> Result<String> {
@@ -2164,17 +2307,13 @@ impl Runtime {
             .iter()
             .position(|f| f.name == name)
             .ok_or_else(|| Error::new(format!("unknown input {name}")))?;
-        if matches!(
-            m.format_version,
-            11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-        ) && (name.starts_with("__gf_natural_")
-            || name.starts_with("__gf_calendar_")
-            || m.format_version == 26 && name.starts_with("__gf_weekday_")
-            || name.starts_with("__gf_accounting_")
-            || (matches!(
-                m.format_version,
-                11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-            ) && name.starts_with("__gf_config_")))
+        if matches!(m.format_version, CONTEXT_FORMATS!())
+            && (name.starts_with("__gf_natural_")
+                || name.starts_with("__gf_calendar_")
+                || matches!(m.format_version, 26 | 30) && name.starts_with("__gf_weekday_")
+                || name.starts_with("__gf_accounting_")
+                || (matches!(m.format_version, CONTEXT_FORMATS!())
+                    && name.starts_with("__gf_config_")))
         {
             return Err(Error::new(
                 "Rust provider projections are not caller inputs",
@@ -2274,17 +2413,14 @@ impl Runtime {
             .iter()
             .enumerate()
             .map(|(i, v)| {
-                if matches!(
-                    m.format_version,
-                    11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-                ) && (m.inputs[i].name.starts_with("__gf_natural_")
-                    || m.inputs[i].name.starts_with("__gf_calendar_")
-                    || m.format_version == 26 && m.inputs[i].name.starts_with("__gf_weekday_")
-                    || m.inputs[i].name.starts_with("__gf_accounting_")
-                    || (matches!(
-                        m.format_version,
-                        11 | 12 | 13 | 14 | 15 | 16 | 18 | 19 | 20 | 21 | 23 | 24 | 26 | 28
-                    ) && m.inputs[i].name.starts_with("__gf_config_")))
+                if matches!(m.format_version, CONTEXT_FORMATS!())
+                    && (m.inputs[i].name.starts_with("__gf_natural_")
+                        || m.inputs[i].name.starts_with("__gf_calendar_")
+                        || matches!(m.format_version, 26 | 30)
+                            && m.inputs[i].name.starts_with("__gf_weekday_")
+                        || m.inputs[i].name.starts_with("__gf_accounting_")
+                        || (matches!(m.format_version, CONTEXT_FORMATS!())
+                            && m.inputs[i].name.starts_with("__gf_config_")))
                 {
                     return Ok(m.inputs[i].default);
                 }
@@ -3155,7 +3291,7 @@ fn verify_expression_with_prelude(
     let mut len = 0;
     let mut reachable = true;
     let mut joins: BTreeMap<usize, Vec<Option<Type>>> = BTreeMap::new();
-    let control_opcodes = matches!(format_version, 3..=16 | 18..=21 | 23 | 24 | 26 | 27 | 28);
+    let control_opcodes = matches!(format_version, 3..=16 | 18..=21 | 23 | 24 | 26 | 27 | 28 | 30);
     loop {
         if joins
             .first_key_value()
@@ -3313,6 +3449,7 @@ fn verify_expression_with_prelude(
                         | 8
                         | 9
                         | 11
+                        | 30
                         | 12
                         | 13
                         | 14
@@ -3344,6 +3481,7 @@ fn verify_expression_with_prelude(
                         | 8
                         | 9
                         | 11
+                        | 30
                         | 12
                         | 13
                         | 14
@@ -3375,6 +3513,7 @@ fn verify_expression_with_prelude(
                         | 8
                         | 9
                         | 11
+                        | 30
                         | 12
                         | 13
                         | 14
@@ -3406,6 +3545,7 @@ fn verify_expression_with_prelude(
                         | 8
                         | 9
                         | 11
+                        | 30
                         | 12
                         | 13
                         | 14
@@ -3441,6 +3581,7 @@ fn verify_expression_with_prelude(
                         | 8
                         | 9
                         | 11
+                        | 30
                         | 12
                         | 13
                         | 14
@@ -3472,6 +3613,7 @@ fn verify_expression_with_prelude(
                         | 8
                         | 9
                         | 11
+                        | 30
                         | 12
                         | 13
                         | 14
@@ -3498,7 +3640,7 @@ fn verify_expression_with_prelude(
                 )?;
             }
             59 => {
-                if format_version != 6 {
+                if !matches!(format_version, 6 | 30) {
                     return Err(Error::new("true_for projection requires GFB format 6"));
                 }
                 let slot = r.u16()?;
@@ -4371,6 +4513,7 @@ mod tests {
         first_transition.push(25);
         let second_transition = vec![4, 1, 0, 3, 0, 0, second_opcode];
         Module {
+            budget: None,
             fingerprint: 85,
             bytecode_sha256: [0; 32],
             temporal: None,

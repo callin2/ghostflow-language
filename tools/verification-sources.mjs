@@ -38,6 +38,7 @@ export function verificationSourceHashes(root) {
   // Feature-status policy and its validator classify verification completion.
   // Older source pins without this directory retain their original hash set.
   if (fs.existsSync(path.join(root, 'contracts/feature-status'))) visit('contracts/feature-status');
+  if (fs.existsSync(path.join(root, 'contracts/runtime-profile.json'))) visit('contracts/runtime-profile.json');
   return hashes;
 }
 

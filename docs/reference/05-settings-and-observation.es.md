@@ -281,6 +281,8 @@ Estas declaraciones reservadas exactas son un fragmento del cuerpo de un control
 - **Qué no hace.** Este contrato solo proporciona un evento y una causa. No restaura la memoria de la VM ni de los temporizadores. Antes de la primera decisión, las salidas físicas quedan a cargo de la política de instalación del dispositivo y del renderizador de salidas.
 
 
+**Perfil secuencial de operador.** El host puede llamar a `enable_sequential_operator_settings()` después de activar y antes de restaurar o escanear. Solo un lote `OperatorEdit` válido llamado `operator-{base_revision}` con la revisión actual la incrementa en uno, hasta 9,007,199,254,740,991. El rechazo no publica fallos ni cambios. La revisión identifica todos los ID previos sin una lista creciente en GFCX5. Migrar GFCX4 exige la secuencia completa y un estado de operador válido. ID arbitrarios, productores y retornos temporales requieren el perfil predeterminado con historial explícito. `preflight_operator_settings` comprueba valores y restricciones de horarios sin aplicarlos; el escaneo vuelve a validarlos.
+
 ## 5.3 Modelo de observación independiente de la vista de gabinete
 
 <a id="53-renderer-독립-관찰-모델"></a>

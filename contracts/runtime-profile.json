@@ -1,0 +1,15 @@
+{
+  "sourceDocument": "GhostFlow/source-document-v1",
+  "syntax": "control",
+  "runtimeSemantics": "GhostFlow/runtime-semantics-v1",
+  "runtimeAbi": "GhostFlow/unified-scan-v1",
+  "budgetAbi": "GhostFlow/unified-budget-v1",
+  "manifestFormat": "GhostFlow/control-v30",
+  "bytecodeFormat": "GFB1",
+  "bytecodeVersion": 30,
+  "featureBits": {
+    "settings": 1, "context": 2, "outputBudget": 4, "weekdayCondition": 8,
+    "window": 16, "continuousTrue": 32, "pid": 64, "outputObservation": 128
+  },
+  "runtimeFeatures": []
+}

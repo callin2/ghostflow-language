@@ -100,7 +100,8 @@ function canonicalTraceMetadata(document, bytes, manifest) {
     .map(timer => timer.name));
   const extraction = extractLiterate(document.text, { filename: document.filename });
   const guarded = inspectLegacyAdmissionSource(document.text) !== null;
-  const replay = guarded ? compileSourceSync(document.text, { filename: document.filename }) : manifest?.accounting
+  const literateReplay = guarded || manifest?.format === 'GhostFlow/control-v30';
+  const replay = literateReplay ? compileSourceSync(document.text, { filename: document.filename }) : manifest?.accounting
     ? compileAccountingControl(extraction.code, { filename: document.filename })
     : compileControl(extraction.code, { filename: document.filename });
   if (!equalBytes(replay.bytes, bytes)) throw new Error('canonical source does not reproduce artifact bytecode');
@@ -114,7 +115,10 @@ function canonicalTraceMetadata(document, bytes, manifest) {
       throw new Error('accounting control manifest does not match canonical source');
     }
   }
-  const mappedTrace = guarded ? replay.traceMetadata : remapSourceTrace(replay.traceMetadata, extraction.sourceMap);
+  if (literateReplay && manifest && canonicalJson(manifest) !== canonicalJson(replay.manifest)) {
+    throw new Error('manifest does not match canonical source');
+  }
+  const mappedTrace = literateReplay ? replay.traceMetadata : remapSourceTrace(replay.traceMetadata, extraction.sourceMap);
   const expectedSignalBindings = mappedTrace.bindings.filter(entry => entry.kind === 'signal');
   const signalStates = new Set(expectedSignalBindings.map(entry => entry.name));
   return {

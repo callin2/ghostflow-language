@@ -94,6 +94,34 @@ const source = [
   '```',
 ].join('\n');
 
+test('GFB30 bank requires a continuous OFF window on fresh and restored clocks', async () => {
+  const doc = readFileSync(new URL('./fixtures/runtime-parity/program.ghost.md',import.meta.url),'utf8')
+    .replace('  schedule visit:',source.slice(source.indexOf('  resource'),source.indexOf('  output valve')).replace('output: valve','output: all_outputs')+'  schedule visit:');
+  let now = 0, saved = null;
+  const open = (history, bootEpoch, program = doc) => RollingOutputRuntime.open(binary, program, {
+    runtimeAbi: 'GhostFlow/unified-budget-v1', history, bootEpoch, maxIntervals: 16,
+    filename: 'bank.ghost.md', clock: () => now,
+    binding: {resource:'irrigation', output:'all_outputs', resourceId:9},
+    store: { read: async () => saved, commit: async bytes => { saved = bytes; return true; } },
+  });
+  await assert.rejects(open('resume', 1), /history/);
+  for (const epoch of [1,2]) {
+    now = 0;
+    const owner = await open(epoch === 1 ? 'new' : 'resume', epoch);
+    try {
+      assert.equal(await owner.observeBankOff(), false);
+      for (now = 501; now < 60501; now += 500) {
+        assert.equal(await owner.observeBankOff(), false);
+        assert.equal((await owner.requestOn(75)).status, 'recovery-required');
+      }
+      assert.equal(await owner.observeBankOff(), true);
+      assert.equal((await owner.requestOn(75)).deadlineMs, 65501);
+    } finally { owner.dispose(); }
+  }
+  await assert.rejects(open('new', 3), /history/);
+  await assert.rejects(open('resume', 3, doc.replace('30s', '29s')), /different program/);
+});
+
 test('an authored policy binds to the installed output and cannot authorize ON on a failed commit', async () => {
   let checkpoint = null;
   let nextCommit;

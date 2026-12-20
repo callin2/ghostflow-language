@@ -594,6 +594,7 @@ schedule morning_watering: Daily {
 - Restoring into a fresh boot does not resume or readmit an occurrence that was already consumed. The next occurrence uses the restored duration or start.
 - An unconsumed interval that is still open may admit only its remaining time.
 - Running out of terminal capacity rejects the scan atomically. Identities are never pruned silently.
+- In the sequential operator profile (§5.2), UTC Range with an editable start or TimeSlots stores the last consumed UTC day per site and current row key (1 for a scalar). That day and earlier days stay closed even after retiming, clock rewind or restore. A paused admission may resume only in the same boot. Deleted keys cannot return, so storage depends on row count rather than uptime.
 
 **Late admission for Run.** The late-admission interval is half-open, so no new admission happens at its end boundary. For a planned time of 08:00, `run(5min, within(10min))` admitted at 08:02 runs on the monotonic clock until 08:07.
 
@@ -747,6 +748,7 @@ Insufficient coverage and malformed facts never lead to new admission. A failed 
 - `gap` is a clock-observation policy. It does not shorten fact coverage, and it does not discard an open Range as if it were a pulse.
 - Once admitted, a timer keeps its fixed monotonic deadline across loss of wall trust or wall correction.
 - Checkpoints keep consumed identities for restart deduplication and never resume an admitted timer. Only an unconsumed open occurrence may admit a partial interval.
+- For fixed civil Ranges, the latest consumed local start date closes all earlier dates, even after a clock rewind or restart. On that date each start slot and repeated-time fold remains distinct. This bounds history without losing a second start on the same day. Only consumption advances the date, not a clock reading or a future fact.
 
 **Why:** The interval that is current after midnight may come from yesterday's plan. Keeping host IANA conversion separate from Rust fact validation and admission lets validated occurrences run with the same Range semantics. This contract supports deterministic simulation of compiled GhostFlow. It does not define public-road signal compliance and does not validate physical control.
 

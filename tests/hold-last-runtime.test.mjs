@@ -46,8 +46,8 @@ function sensorValues(sensor, { value = false, ok = false, fault = 3, present = 
   };
 }
 
-test('hold_last exact TTL, faults, duplicates and rejected ticks agree on native and both WASM ABIs', async t => {
-  const artifact = await compile(`control HoldRuntime {
+for (const marker of ['', '<!-- ghostflow:gfb30 -->']) test(`hold_last TTL and rejected ticks on native and both WASM ABIs ${marker}`, async t => {
+  const artifact = await compileSource(`${marker}\n# Hold\n\n\`\`\`ghost\ncontrol HoldRuntime {
     input divisor: Number; input reading: Bool;
     state retained_divisor: Number = 1.0;
     let scalar_divisor = case divisor { ok(value) => value; fault(_) => retained_divisor; };
@@ -55,7 +55,8 @@ test('hold_last exact TTL, faults, duplicates and rejected ticks agree on native
     signal usable = hold_last(reading, for_at_most: 2s, quality: measured);
     output held_value: Bool; output guard: Int;
     held_value <- usable |> recover(false); guard <- 1 div int_exact(scalar_divisor);
-  }`);
+  }\n\`\`\`\n`, {filename:'hold-last-runtime.ghost.md'});
+  if (marker) assert.equal(artifact.bytes[4],30);
   const sensor = artifact.manifest.sensors.find(item => item.name === 'reading'), signal = artifact.manifest.signals[0], s = signal.states;
   const make = (scanId, now, sample, divisor = 1) => frame(artifact, scanId, now, { divisor, ...sensorValues(sensor, sample) });
   const tape = [
@@ -86,6 +87,28 @@ test('hold_last exact TTL, faults, duplicates and rejected ticks agree on native
     }
   }
   assert.deepEqual(native(artifact.bytes, tape), expected, 'native replay of the captured frames is deterministic');
+});
+
+test('GFB30 debounce and hold_last share a scan but expire independently',async t=>{
+  const artifact=await compileSource(`<!-- ghostflow:gfb30 -->
+# Stable and held
+\`\`\`ghost
+control StableHeld {
+  input reading: Bool;
+  signal held = hold_last(reading, for_at_most: 2s, quality: measured);
+  signal stable = debounce(reading |> recover(false), stable_for: 1s, initial: false);
+  output cached: Bool; output filtered: Bool;
+  cached <- held |> recover(false); filtered <- stable;
+}
+\`\`\`\n`,{filename:'stable-held.ghost.md'});
+  const sensor=artifact.manifest.sensors[0];
+  const tape=[0,999,1000,1100,2100,3000].map((now,i)=>frame(artifact,i,now,sensorValues(sensor,{
+    ok:i<3,value:i<3,present:true,epoch:1,id:i+1,timestamp:now,fault:i<3?0:3})));
+  const vm=await load(t,artifact,true);
+  const expected=native(artifact.bytes,tape);
+  assert.deepEqual(tape.map(row=>vm.scan(row)),expected.map(r=>r.outcome));
+  assert.deepEqual(expected.map(({outcome:{trace:{safe}}})=>[safe.cached,safe.filtered]),
+    [[true,false],[true,false],[true,true],[true,true],[true,false],[false,false]]);
 });
 
 test('hold_last retains another-root faults but invalidates the cached root on epoch replacement', async t => {

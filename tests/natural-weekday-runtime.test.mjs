@@ -107,6 +107,16 @@ test('weekday natural source compiles to a distinct fail-closed control and GFB 
   assert.notEqual(new DataView(legacy.bytes.buffer, legacy.bytes.byteOffset).getUint16(4, true), 24);
 });
 
+test('GFB30 Tide uses scheduled weekday and keeps a Sunday Run through midnight', async () => {
+  for (const [day,admit] of [['mon',false],['sun',true]]) {
+    const artifact=await compileSource('<!-- ghostflow:gfb30 -->\n'+tideSource(day),{filename:'tide30.ghost.md'});
+    const site=artifact.manifest.schedules[0].site;
+    const rows=await runWasm(artifact,[-1,0,1500000,1800000].map(delta=>tideFrame(site,delta+1,planned+delta)));
+    assert.ok(rows.every(row=>row.accepted),JSON.stringify(rows.map(row=>row.error)));
+    assert.deepEqual(rows.map(row=>row.outcome.trace.safe.active),[false,admit,admit,false]);
+  }
+});
+
 test('REF-03-040 Tide uses scheduled Sunday to reject Monday filter and keep admitted Sunday Run through midnight', async t => {
   for (const [day, shouldAdmit] of [['mon', false], ['sun', true]]) {
     const artifact = await compileSource(tideSource(day), { filename: `tide-${day}.ghost.md` });
@@ -250,6 +260,16 @@ function solarSource(day) {
     .replace('output due: Bool;', 'output due, missed: Bool;')
     .replace('due <- dawn.due;', 'due <- dawn.due;\n  missed <- dawn.missed;');
 }
+
+test('GFB30 Solar checks scheduled weekday after the offset', async () => {
+  for (const [day,admitted] of [['mon',false],['sun',true]]) {
+    const artifact=await compileSource('<!-- ghostflow:gfb30 -->\n'+solarSource(day),{filename:'solar30.ghost.md'});
+    const site=artifact.manifest.schedules[0].site;
+    const actual=await runWasm(artifact,[solarFrame(site,0,planned-1),solarFrame(site,1,planned)],7,null,true);
+    assert.ok(actual.every(row=>row.accepted),JSON.stringify(actual.map(row=>row.error)));
+    assert.equal(actual[1].outcome.trace.safe.due,admitted);
+  }
+});
 
 test('REF-03-040 Solar weekday admission uses scheduled date and emits the chosen cause', async t => {
   for (const [day, admitted] of [['mon', false], ['sun', true]]) {

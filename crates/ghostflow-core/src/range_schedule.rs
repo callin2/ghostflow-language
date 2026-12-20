@@ -73,6 +73,16 @@ impl RangeEngine {
         self.active.as_ref().map(|active| &active.fact)
     }
 
+    pub(crate) fn paused(&self) -> bool {
+        self.active.as_ref().is_some_and(|active| active.paused)
+    }
+
+    /// The sequential UTC adapter projects its durable day watermarks onto
+    /// just this scan's facts. Never reset the in-flight monotonic timer.
+    pub(crate) fn project_terminals(&mut self, keys: Vec<String>) {
+        self.terminal_keys = keys;
+    }
+
     /// Durable keys consume admitted, cancelled and expired occurrences. A new
     /// boot gets a fresh gate and no active timer; restoration never resumes a
     /// previously admitted interval or emits a second admission pulse.

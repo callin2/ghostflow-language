@@ -1,4 +1,5 @@
 import { CompileError, lowerExpression } from './core-ir.mjs';
+import { FEATURES, UNIFIED_VERSION } from './runtime-features.mjs';
 
 const UTF8 = new TextEncoder();
 
@@ -228,7 +229,7 @@ function emitQuery(query) {
   emit(query);return w.finish();
 }
 
-function lowerCoreModule(ast) {
+function lowerCoreModule(ast, {unified=false}={}) {
   if (!Array.isArray(ast)||ast[0]!=='module'||typeof ast[1]!=='string') throw new CompileError('expected (module NAME ...)');
   const name=ast[1]; assertName(name,'module');
   let version=1, temporalContext=null; const inputs=[], states=[], strategies=[], constraints=[], temporalRootForms=[], objectives=[];
@@ -706,7 +707,7 @@ function lowerCoreModule(ast) {
     return {name:objectiveName,outputPort,indices:bindings.map(binding=>binding.index),targetOkIndex:targetOk?.index,period,late,direction,numbers};
   });
   if((hasDaily||hasDailySlots)&&(rawWindowCount||rawTrueForCount))throw new CompileError('mixed civil schedule temporal preludes are not executable');
-  if(hasDailySlots&&(hasDaily||hasSolar))throw new CompileError('mixed DailySlots schedule kinds are not executable');
+  if(!unified&&hasDailySlots&&(hasDaily||hasSolar))throw new CompileError('mixed DailySlots schedule kinds are not executable');
   const semanticType = code => ({1:'Bool',2:'Number',3:'Int'})[code];
   const missingPolicy=['skip','next_valid'],repeatedPolicy=['first','second','both','skip'];
   const semanticPrelude=prelude=>{
@@ -747,7 +748,7 @@ function lowerCoreModule(ast) {
     objectives:compiledObjectives.map(objective=>({...objective,direction:objective.direction?'reverse':'direct'}))};
 }
 
-function emitGfb(moduleIr, { onExpressions } = {}) {
+function emitGfb(moduleIr, { onExpressions, unified } = {}) {
   const {name,version,inputs,states,strategies,constraints,temporal,objectives:compiledObjectives}=moduleIr;
   const preludeKinds=new Set(strategies.flatMap(strategy=>strategy.extensions.preludes.map(prelude=>prelude.kind)));
   const hasContext=['daily-window','daily-run','config-stream','periodic-pulse','cron-pulse','calendar-daily-pulse','holiday-daily-pulse','solar-context-pulse','solar-weekday-pulse','tide-run','tide-weekday-run',
@@ -755,7 +756,7 @@ function emitGfb(moduleIr, { onExpressions } = {}) {
   const hasDailySlots=preludeKinds.has('daily-slots'),hasDaily=preludeKinds.has('daily');
   const hasTrueFors=preludeKinds.has('true-for');
   const hasSchedules=[...preludeKinds].some(kind=>kind!=='window'&&kind!=='true-for'&&kind!=='natural-result'&&kind!=='accounting-result');
-  const taggedPreludes=hasSchedules||hasTrueFors||hasContext;
+  const taggedPreludes=!!unified||hasSchedules||hasTrueFors||hasContext;
   const hasPid=compiledObjectives.length>0;
   const intDeclarations=inputs.some(input=>input.type==='Int')||states.some(state=>state.type==='Int')
     ||strategies.some(strategy=>strategy.intents.some(intent=>intent.type==='Int'));
@@ -780,7 +781,8 @@ function emitGfb(moduleIr, { onExpressions } = {}) {
     ||prelude.kind==='tide-run'&&prelude.value.holdMs>0n));
   if(preludeKinds.has('holiday-daily-pulse')&&preludeKinds.has('at-pulse'))throw new CompileError('Holiday Daily cannot mix with At execution');
   if(preludeKinds.has('holiday-daily-pulse')&&['schedule','daily','daily-slots'].some(kind=>preludeKinds.has(kind)))throw new CompileError('Holiday Daily cannot mix with legacy Solar or non-calendar Daily/DailySlots execution');
-  if(preludeKinds.has('solar-context-pulse')&&['at-pulse','schedule','daily','daily-slots'].some(kind=>preludeKinds.has(kind)))throw new CompileError('Solar context cannot mix with At or legacy civil schedules');
+  // In GFB30 At and civil pulses use the same ordered context descriptors as Solar.
+  if(!unified&&preludeKinds.has('solar-context-pulse')&&['at-pulse','schedule','daily','daily-slots'].some(kind=>preludeKinds.has(kind)))throw new CompileError('Solar context cannot mix with At or legacy civil schedules');
   const calendarExecution=preludeKinds.has('calendar-range')||preludeKinds.has('calendar-result');
   if(calendarExecution&&(extendedNatural||hasPid||['at-pulse','solar-context-pulse','schedule','daily','daily-slots','config-stream','natural-result','accounting-result'].some(kind=>preludeKinds.has(kind))))throw new CompileError('calendar execution cannot mix with legacy civil/Solar/At, settings, natural/accounting Results, PID or hold_trusted execution');
   const liveRangeStart=compiledStrategies.some(strategy=>strategy.extensions.preludes.some(prelude=>prelude.kind==='utc-range'&&prelude.value.detail.startConfigId));
@@ -790,14 +792,28 @@ function emitGfb(moduleIr, { onExpressions } = {}) {
   if(civilRange&&(hasPid||[...preludeKinds].some(kind=>!['civil-range','window'].includes(kind))))throw new CompileError('civil Range profile requires immutable civil Range schedules without other schedule/provider/config profiles');
   const weekdayNatural=preludeKinds.has('solar-weekday-pulse')||preludeKinds.has('tide-weekday-run');
   const weekdayConditions=preludeKinds.has('weekday-result');
-  if(weekdayNatural&&(hasPid||[...preludeKinds].some(kind=>!['solar-weekday-pulse','tide-weekday-run'].includes(kind))))throw new CompileError('weekday natural profile requires filtered Solar/Tide schedules only');
-  if(weekdayConditions&&(hasPid||[...preludeKinds].some(kind=>!['weekday-result','config-stream','window','true-for'].includes(kind))))throw new CompileError('local_day_is profile only supports weekday conditions with config streams and temporal state');
+  if(!unified&&weekdayNatural&&(hasPid||[...preludeKinds].some(kind=>!['solar-weekday-pulse','tide-weekday-run'].includes(kind))))throw new CompileError('weekday natural profile requires filtered Solar/Tide schedules only');
+  if(!unified&&weekdayConditions&&(hasPid||[...preludeKinds].some(kind=>!['weekday-result','config-stream','window','true-for'].includes(kind))))throw new CompileError('local_day_is profile only supports weekday conditions with config streams and temporal state');
   const weekdayDaily = strategies.some(strategy => strategy.extensions.preludes.some(prelude => prelude.kind === 'daily' && prelude.value.weekdayMask));
-  if (weekdayDaily && (hasPid || strategies.some(strategy => strategy.extensions.preludes.some(prelude => prelude.kind !== 'daily')))) throw new CompileError('weekday Daily requires only Daily pulse preludes');
+  if (!unified && weekdayDaily && (hasPid || strategies.some(strategy => strategy.extensions.preludes.some(prelude => prelude.kind !== 'daily')))) throw new CompileError('weekday Daily requires only Daily pulse preludes');
   const dailyWindowRun=preludeKinds.has('daily-window')||preludeKinds.has('daily-run');
-  if(dailyWindowRun&&(hasPid||[...preludeKinds].some(kind=>!['daily-window','daily-run','window','true-for'].includes(kind))))throw new CompileError('invalid Daily Window/Run profile');
+  if(!unified&&dailyWindowRun&&(hasPid||[...preludeKinds].some(kind=>!['daily-window','daily-run','window','true-for'].includes(kind))))throw new CompileError('invalid Daily Window/Run profile');
   const format=dailyWindowRun?28:weekdayDaily?27:weekdayConditions?26:preludeKinds.has('solar-weekday-pulse')||preludeKinds.has('tide-weekday-run')?24:preludeKinds.has('at-window')?23:civilRange?21:timeSlotsRange?20:liveRangeStart?19:calendarExecution?18:preludeKinds.has('solar-context-pulse')?16:preludeKinds.has('holiday-daily-pulse')?15:preludeKinds.has('at-pulse')?14:extendedNatural?13:preludeKinds.has('utc-range')?12:hasContext?11:hasDailySlots?9:hasDaily?8:hasPid?7:hasTrueFors?6:hasSchedules?5:temporal?4:format3?3:intDeclarations||intExpressions?2:1;
-  const w=new Writer();w.bytes(UTF8.encode('GFB1'));w.u16(format);w.str(name);w.u32(version);
+  const w=new Writer();w.bytes(UTF8.encode('GFB1'));w.u16(unified ? UNIFIED_VERSION : format);
+  if (unified) {
+    if (strategies.length !== 1 || [...preludeKinds].some(k=>['schedule','accounting-result'].includes(k)) || hasTrueFors && preludeKinds.has('window')) {
+      throw new CompileError('unsupported required GFB30 prelude');
+    }
+    const policy = unified.rollingOutput;
+    if (policy && !hasContext) throw new CompileError('bank requires clock context');
+    const contextRecords=[...preludeKinds].some(k=>!['config-stream','weekday-result','window','true-for'].includes(k));
+    w.u8((preludeKinds.has('config-stream') ? FEATURES.settings : 0) | (contextRecords ? FEATURES.context : 0)
+      | (policy ? FEATURES.outputBudget : 0) | (weekdayConditions ? FEATURES.weekdayCondition : 0)
+      | (preludeKinds.has('window') ? FEATURES.window : 0) | (hasTrueFors ? FEATURES.continuousTrue : 0)
+      | (hasPid ? FEATURES.pid : 0) | (unified.outputObservations ? FEATURES.outputObservation : 0));
+    if (policy) { w.str(policy.resource); w.u64(policy.windowMs); w.u64(policy.limitMs); w.u64(policy.reserveMs); }
+  }
+  w.str(name);w.u32(version);
   const typeCode=type=>TYPE[type.toLowerCase()];
   w.u16(inputs.length);for(const x of inputs){w.str(x.name);w.u8(typeCode(x.type));}
   w.u16(states.length);for(const x of states){w.str(x.name);w.u8(typeCode(x.type));if(x.type==='Bool')w.u8(x.value?1:0);else if(x.type==='Int')w.i32(x.value);else w.f64(x.value);}
@@ -805,7 +821,7 @@ function emitGfb(moduleIr, { onExpressions } = {}) {
   const missingCode=value=>['skip','next_valid'].indexOf(value),repeatedCode=value=>['first','second','both','skip'].indexOf(value);
   const writeWindow=window=>{w.u32(window.site);w.str(window.name);w.u8(['average','min','max','rate'].indexOf(window.operation));w.u8(typeCode(window.payloadType));w.u64(window.overMs);w.u64(window.maxAgeMs);w.u16(window.rootRefs.length);for(const root of window.rootRefs)w.u16(root);for(const expression of window.source){const bytes=encode(expression).bytes;w.u32(bytes.length);w.bytes(bytes);}};
   const writeSchedule=schedule=>{w.u32(schedule.site);w.str(schedule.name);w.str(schedule.timezone);w.f64(schedule.latitude);w.f64(schedule.longitude);w.u8(schedule.event==='rise'?0:1);w.i64(schedule.offsetMs);w.u8(0);w.u8(0);w.u8(0);w.u8(0);w.u64(schedule.gapMs);const bytes=encode(schedule.when).bytes;w.u32(bytes.length);w.bytes(bytes);if(format===13||format===15){w.u64(schedule.holdMs??0n);w.u64(schedule.fallbackAtMs??86400000n);}};
-  const writeDaily=schedule=>{w.u32(schedule.site);w.str(schedule.name);w.str(schedule.timezone);w.u64(schedule.atMs);w.u8(missingCode(schedule.dstMissing));w.u8(repeatedCode(schedule.dstRepeated));w.u8(format===27?(schedule.weekdayMask??0):0);w.u8(0);w.u8(0);w.u8(0);w.u64(schedule.gapMs);const bytes=encode(schedule.when,'invalid Daily predicate').bytes;w.u32(bytes.length);w.bytes(bytes);};
+  const writeDaily=schedule=>{w.u32(schedule.site);w.str(schedule.name);w.str(schedule.timezone);w.u64(schedule.atMs);w.u8(missingCode(schedule.dstMissing));w.u8(repeatedCode(schedule.dstRepeated));w.u8(unified||format===27?(schedule.weekdayMask??0):0);w.u8(0);w.u8(0);w.u8(0);w.u64(schedule.gapMs);const bytes=encode(schedule.when,'invalid Daily predicate').bytes;w.u32(bytes.length);w.bytes(bytes);};
   const writeDailySlots=schedule=>{w.u32(schedule.site);w.str(schedule.name);w.str(schedule.timezone);w.u64(schedule.gridMs);w.u8(missingCode(schedule.dstMissing));w.u8(repeatedCode(schedule.dstRepeated));w.u8(0);w.u8(0);w.u8(0);w.u8(0);w.u64(schedule.gapMs);w.u16(schedule.slots.length);for(const slot of schedule.slots){w.u16(slot.key);w.u16(slot.minute);}const bytes=encode(schedule.when,'invalid DailySlots predicate').bytes;w.u32(bytes.length);w.bytes(bytes);};
   const writeTrueFor=signal=>{w.u32(signal.site);w.str(signal.name);w.u32(signal.sourceTag);w.str(signal.sourceName);w.u64(signal.durationMs);for(const index of signal.indices)w.u16(index);};
   const writeContext=prelude=>{const x=prelude.value,d=x.detail;w.u32(x.site);w.str(x.name);if(prelude.kind==='config-stream'){
@@ -827,15 +843,15 @@ function emitGfb(moduleIr, { onExpressions } = {}) {
     else if(prelude.kind==='at-window'){w.u64(d.at);w.u64(d.duration);}
     else if(['daily-window','daily-run'].includes(prelude.kind)){w.u64(d.at);w.u64(d.duration);w.u8(d.missing);w.u8(d.repeated);w.u8(d.weekdayMask);}
     else if(prelude.kind==='civil-range'){w.str(d.timezone);w.u64(d.duration);w.u16(d.starts.length);for(const start of d.starts)w.u64(start);w.u8(missingCode(d.missing));w.u8(repeatedCode(d.repeated));}
-    else if(prelude.kind==='utc-range'||prelude.kind==='calendar-range'){w.str(d.timezone);if(Array.isArray(d.duration)&&d.duration[0]==='duration-config'){w.u64(0n);w.u32(Number(d.duration[1]));}else w.u64(d.duration);if(format>=19)w.u32(d.startConfigId??0);w.u16(d.starts.length);for(const start of d.starts)w.u64(start);if(prelude.kind==='calendar-range'){w.str(d.calendar);w.u8(d.selector==='offday'?1:0);}}
+    else if(prelude.kind==='utc-range'||prelude.kind==='calendar-range'){w.str(d.timezone);if(Array.isArray(d.duration)&&d.duration[0]==='duration-config'){w.u64(0n);w.u32(Number(d.duration[1]));}else w.u64(d.duration);if(unified?prelude.kind==='utc-range':format>=19)w.u32(d.startConfigId??0);w.u16(d.starts.length);for(const start of d.starts)w.u64(start);if(prelude.kind==='calendar-range'){w.str(d.calendar);w.u8(d.selector==='offday'?1:0);}}
     else if(prelude.kind==='periodic-pulse'){w.str(d.epoch);w.u64(d.anchor);w.u32(d.configId);if(d.configId===0)w.u64(d.literal);}
     else if(prelude.kind==='cron-pulse'){w.str(d.timezone);w.u8(missingCode(d.missing));w.u8(repeatedCode(d.repeated));for(const field of d.fields){w.u8(field.length);for(const value of field)w.u8(value);}}
     else if(prelude.kind==='calendar-daily-pulse'){w.str(d.timezone);w.u64(d.at);w.str(d.calendar);w.u8(d.offday==='offday'?1:0);w.u8(missingCode(d.missing));w.u8(repeatedCode(d.repeated));}
     else if(prelude.kind==='holiday-daily-pulse'){w.str(d.timezone);w.u64(d.at);w.str(d.calendar);w.u8(missingCode(d.missing));w.u8(repeatedCode(d.repeated));}
     else if(prelude.kind==='tide-run'||prelude.kind==='tide-weekday-run'){w.str(d.timezone);w.str(d.provider);w.u8(d.high==='high'?1:0);w.i64(d.offset);w.u64(d.run);w.u64(d.within);if(prelude.kind==='tide-weekday-run')w.u8(d.weekdayMask);}
-    else {w.str(d.timezone);w.u32(d.configId);if(format>=20)w.u64(d.rangeDuration??0n);w.u8(missingCode(d.missing));w.u8(repeatedCode(d.repeated));}
+    else {w.str(d.timezone);w.u32(d.configId);if(unified||format>=20)w.u64(d.rangeDuration??0n);w.u8(missingCode(d.missing));w.u8(repeatedCode(d.repeated));}
     for(const expression of [x.when,x.cancel]){const bytes=encode(expression,'invalid context schedule predicate').bytes;w.u32(bytes.length);w.bytes(bytes);}
-    if(format===13||format===15||format===16||format===24)w.u64(x.holdMs??0n);
+    if(unified?['solar-context-pulse','solar-weekday-pulse','tide-run','tide-weekday-run'].includes(prelude.kind):[13,15,16,24].includes(format))w.u64(x.holdMs??0n);
   };
   w.u16(compiledStrategies.length);
   for(const s of compiledStrategies){
@@ -869,6 +885,7 @@ function emitGfb(moduleIr, { onExpressions } = {}) {
     for(const i of s.intents){w.str(i.name);w.u8(typeCode(i.type));w.u32(i.expr.length);w.bytes(i.expr);}
   }
   w.u16(constraints.length);for(const c of constraints){w.u8(({requires:1,mutex:2,requires_any:3})[c.kind]);w.u16(c.names.length);for(const n of c.names)w.str(n);}
+  if (unified && !hasPid) return w.finish();
   if(format===7||format>=11&&format!==27){w.u16(compiledObjectives.length);for(const objective of compiledObjectives){w.str(objective.name);w.str(objective.outputPort);for(const index of objective.indices)w.u16(index);if(format>=11)w.u16(objective.targetOkIndex);w.u64(objective.period);w.u64(objective.late);w.u8(objective.direction==='direct'?0:1);for(const value of objective.numbers)w.f64(value);}}
   return w.finish();
 }

@@ -421,12 +421,62 @@ pub(crate) struct ContextRuntime {
     settings_revision: u64,
     last_event_position: Option<u64>,
     event_ids: BTreeSet<String>,
+    sequential_operator: bool,
+    restored_once: bool,
     calendar_revisions: BTreeMap<(String, String), crate::work_calendar::WorkCalendarSnapshot>,
     capacity: usize,
     clock: ScheduleClockGate,
 }
 
 impl ContextRuntime {
+    fn preflight_consumers(
+        &self,
+        descriptors: &[PulseDescriptor],
+        candidates: &[(usize, ConfigValue, u64)],
+        trusted_wall_ms: Option<u64>,
+    ) -> Result<()> {
+        for (descriptor, engine) in descriptors.iter().zip(&self.engines) {
+            let PulseDescriptor::Context(d) = descriptor else {
+                continue;
+            };
+            let id = match &d.definition {
+                ScheduleDefinition::Periodic { every, .. } => every.id,
+                ScheduleDefinition::UtcRange {
+                    duration, start, ..
+                } => {
+                    if start.id != 0 {
+                        start.id
+                    } else {
+                        duration.id
+                    }
+                }
+                ScheduleDefinition::ConfigDailySlots { config_id, .. } => *config_id,
+                _ => continue,
+            };
+            let Some((index, value, _)) = candidates
+                .iter()
+                .find(|(i, _, _)| self.configs[*i].descriptor.id == id)
+            else {
+                continue;
+            };
+            let proposal = match value {
+                ConfigValue::Scalar(Value::Number(n))
+                    if self.configs[*index].descriptor.semantic_type == "TimeOfDay" =>
+                {
+                    SettingValue::SharedTimeOfDay(*n as u64)
+                }
+                ConfigValue::Scalar(Value::Number(n)) => SettingValue::SharedDuration(*n as u64),
+                ConfigValue::Slots(slots) => SettingValue::SharedSlots(slots.clone()),
+                _ => return Err(invalid("missing setting payload for schedule")),
+            };
+            engine
+                .as_ref()
+                .ok_or_else(|| invalid("context engine binding mismatch"))?
+                .preflight_setting(d, Some(&proposal), trusted_wall_ms)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn settings_revision(&self) -> u64 {
         self.settings_revision
     }
@@ -440,6 +490,185 @@ impl ContextRuntime {
             ConfigValue::Scalar(value) => Some(*value),
             ConfigValue::Slots(_) => None,
         }
+    }
+}
+
+impl crate::Runtime {
+    fn settings_descriptors(&self) -> Result<&[PulseDescriptor]> {
+        let selected = self
+            .active_strategy
+            .ok_or_else(|| invalid("inactive context"))?;
+        let requirements = self
+            .module
+            .as_ref()
+            .and_then(|m| m.schedule_requirements())
+            .ok_or_else(|| invalid("no context requirements"))?;
+        Ok(&requirements.strategies[selected].schedules)
+    }
+
+    /// Opt in immediately after activation, before restoration or the first scan.
+    /// Only successful operator edits named `operator-{base_revision}` are accepted.
+    /// This excludes temporary returns, so deleted row keys cannot be reintroduced.
+    pub fn enable_sequential_operator_settings(&mut self) -> Result<()> {
+        let context = self
+            .context_runtime
+            .as_mut()
+            .ok_or_else(|| invalid("no context runtime"))?;
+        if self.next_tick != 1
+            || context.restored_once
+            || context.settings_revision != 0
+            || context.sequential_operator
+        {
+            return Err(invalid("sequential settings require fresh activation"));
+        }
+        context.sequential_operator = true;
+        for engine in context.engines.iter_mut().flatten() {
+            engine.enable_sequential_range();
+        }
+        Ok(())
+    }
+
+    /// Import a config-only checkpoint into a pristine solar observer. The caller
+    /// authenticates the old record and exact schema; no old module is executed.
+    pub fn import_solar_settings(&self, fingerprint: u64, bytes: &[u8]) -> Result<Vec<u8>> {
+        let desc = self.settings_descriptors()?;
+        let module = self
+            .module
+            .as_ref()
+            .ok_or_else(|| invalid("missing module"))?;
+        let mut target = self
+            .context_runtime
+            .clone()
+            .ok_or_else(|| invalid("no context"))?;
+        let n = target.configs.len();
+        if self.next_tick != 1 || target.restored_once || !target.sequential_operator
+            || target.settings_revision != 0 || module.bytecode_format_version() != 30
+            || n == 0 || n >= desc.len() || !target.bindings.is_empty()
+            || !desc[..n].iter().all(|d| matches!(d, PulseDescriptor::Config(_)))
+            || !desc[n..].iter().all(|d| matches!(d, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::SolarContext { .. })))
+        { return Err(invalid("expected fresh solar observer")); }
+        let mut base = target.clone();
+        base.engines.truncate(n);
+        let old = base.restored(&desc[..n], fingerprint, bytes)?;
+        if old
+            .configs
+            .iter()
+            .any(|c| c.current.is_err() || c.descriptor.kind == 3)
+        {
+            return Err(invalid("invalid scalar settings"));
+        }
+        target.configs = old.configs;
+        target.settings_revision = old.settings_revision;
+        target.snapshot(desc, module.fingerprint)
+    }
+
+    /// Offline conversion only: a restored settings-only stream into a fresh
+    /// program. Never transfer schedule cursors or change either live runtime.
+    pub fn migrated_settings_checkpoint(&self, old: &Self) -> Result<Vec<u8>> {
+        let from = old
+            .context_runtime
+            .as_ref()
+            .ok_or_else(|| invalid("missing old context"))?;
+        let mut to = self
+            .context_runtime
+            .clone()
+            .ok_or_else(|| invalid("missing new context"))?;
+        let module = self
+            .module
+            .as_ref()
+            .ok_or_else(|| invalid("missing module"))?;
+        let descriptors = self.settings_descriptors()?;
+        if old.next_tick != 1 || self.next_tick != 1 || !from.restored_once || to.restored_once
+            || !from.sequential_operator || !to.sequential_operator || to.settings_revision != 0
+            || old.module.as_ref().map(|m| m.bytecode_format_version()) != Some(11)
+            || module.bytecode_format_version() != 30 || from.configs.is_empty()
+            || from.configs.len() != to.configs.len()
+            || old.settings_descriptors()?.iter().any(|d| !matches!(d, PulseDescriptor::Config(_)))
+            || descriptors.iter().any(|d| match d {
+                PulseDescriptor::Config(_) | PulseDescriptor::Weekday(_) => false,
+                // Only the fresh target owns solar cursors. Never import a past event.
+                PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::SolarContext { .. }) => false,
+                PulseDescriptor::Context(c) => !matches!(&c.definition, ScheduleDefinition::Periodic { every, .. } if every.id == 0),
+                _ => true,
+            })
+        { return Err(invalid("incompatible settings migration")); }
+        for (src, dst) in from.configs.iter().zip(&mut to.configs) {
+            if src.descriptor != dst.descriptor || src.descriptor.kind == 3 || src.current.is_err()
+            {
+                return Err(invalid("incompatible scalar setting"));
+            }
+            *dst = src.clone();
+        }
+        to.settings_revision = from.settings_revision;
+        to.last_event_position = from.last_event_position;
+        let bytes = to.snapshot(descriptors, module.fingerprint)?;
+        to.restored(descriptors, module.fingerprint, &bytes)?;
+        Ok(bytes)
+    }
+
+    /// Validate a proposed operator batch without assigning keys or publishing an emission.
+    /// The actual scan repeats these checks against its own clock and current state.
+    pub fn preflight_operator_settings(
+        &self,
+        changes: &[SettingChange],
+        trusted_wall_ms: Option<u64>,
+    ) -> Result<()> {
+        let context = self
+            .context_runtime
+            .as_ref()
+            .ok_or_else(|| invalid("no context runtime"))?;
+        if changes.is_empty()
+            || changes.len() > context.configs.len()
+            || context.settings_revision >= MAX_EXACT
+            || trusted_wall_ms.is_some_and(|ms| ms > 253_402_300_799_999)
+        {
+            return Err(invalid("invalid operator settings batch"));
+        }
+        let mut seen = BTreeSet::new();
+        let mut candidates = Vec::with_capacity(changes.len());
+        for change in changes {
+            let (index, stream) = context
+                .configs
+                .iter()
+                .enumerate()
+                .find(|(_, c)| c.descriptor.id == change.id && c.descriptor.operator_editable)
+                .ok_or_else(|| invalid("unknown or readonly operator setting"))?;
+            if !seen.insert(change.id) {
+                return Err(invalid("duplicate operator setting"));
+            }
+            let (value, next_key) = change
+                .result
+                .as_ref()
+                .ok()
+                .and_then(|v| stream.validate(&change.semantic_type, v))
+                .ok_or_else(|| invalid("invalid operator settings payload"))?;
+            candidates.push((index, value, next_key));
+        }
+        context.preflight_consumers(self.settings_descriptors()?, &candidates, trusted_wall_ms)
+    }
+
+    /// Borrow the committed value, including allocated TimeSlots row keys.
+    pub fn context_setting(&self, id: u32) -> Option<&ConfigValue> {
+        self.context_runtime
+            .as_ref()?
+            .configs
+            .iter()
+            .find(|c| c.descriptor.id == id)?
+            .current
+            .as_ref()
+            .ok()
+    }
+
+    /// Read the committed live UTC Range view without reconstructing a journal.
+    pub fn context_live_range(&self, site: u32) -> Option<crate::context_schedule::LiveRange<'_>> {
+        let index = self
+            .settings_descriptors()
+            .ok()?
+            .iter()
+            .position(|d| matches!(d, PulseDescriptor::Context(s) if s.site == site))?;
+        self.context_runtime.as_ref()?.engines[index]
+            .as_ref()?
+            .live_range()
     }
 }
 
@@ -580,6 +809,8 @@ impl ContextRuntime {
             settings_revision: 0,
             last_event_position: None,
             event_ids: BTreeSet::new(),
+            sequential_operator: false,
+            restored_once: false,
             calendar_revisions: BTreeMap::new(),
             capacity: activation.terminal_capacity,
             clock: ScheduleClockGate::new(9_007_199_254_740_991, activation.boot_epoch)?,
@@ -593,11 +824,20 @@ impl ContextRuntime {
     ) -> Result<Self> {
         let mut staged = self.clone();
         staged.clock.poll(clock)?;
+        let mut observed = false;
         for (descriptor, engine) in descriptors.iter().zip(&mut staged.engines) {
+            if !matches!(descriptor, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::UtcDaily { .. } | ScheduleDefinition::CivilPulse { .. }))
+            {
+                continue;
+            }
+            observed = true;
             let (PulseDescriptor::Context(desc), Some(engine)) = (descriptor, engine) else {
                 return Err(invalid("UTC Daily schedule binding mismatch"));
             };
             engine.observe_daily_paused(desc, clock)?;
+        }
+        if !observed {
+            return Err(invalid("missing UTC Daily descriptor"));
         }
         Ok(staged)
     }
@@ -987,7 +1227,15 @@ impl ContextRuntime {
                 || self.event_ids.contains(&event.event_id)
                 || event.changes.is_empty()
                 || event.changes.len() > self.configs.len()
-                || self.event_ids.len() >= self.capacity
+                || self.settings_revision >= MAX_EXACT
+                || event.position > MAX_EXACT
+                || if self.sequential_operator {
+                    event.origin != SettingsOrigin::OperatorEdit
+                        || event.event_id != format!("operator-{}", self.settings_revision)
+                        || event.changes.iter().any(|change| change.result.is_err())
+                } else {
+                    self.event_ids.len() >= self.capacity
+                }
             {
                 return Err(invalid("invalid or stale settings transaction"));
             }
@@ -1071,58 +1319,12 @@ impl ContextRuntime {
                 }
             }
             if group_fault.is_none() && explicit_fault.is_none() {
-                let proposal = |id| {
-                    candidates
-                        .iter()
-                        .find(|(index, _, _)| self.configs[*index].descriptor.id == id)
-                        .and_then(|(index, value, _)| match value {
-                            ConfigValue::Scalar(Value::Number(n)) => {
-                                if self.configs[*index].descriptor.semantic_type == "TimeOfDay" {
-                                    Some(SettingValue::SharedTimeOfDay(*n as u64))
-                                } else {
-                                    Some(SettingValue::SharedDuration(*n as u64))
-                                }
-                            }
-                            ConfigValue::Slots(slots) => {
-                                Some(SettingValue::SharedSlots(slots.clone()))
-                            }
-                            _ => None,
-                        })
-                };
-                for (index, descriptor) in descriptors.iter().enumerate() {
-                    let PulseDescriptor::Context(d) = descriptor else {
-                        continue;
-                    };
-                    let config_id = match &d.definition {
-                        ScheduleDefinition::Periodic { every, .. } => every.id,
-                        ScheduleDefinition::UtcRange {
-                            duration, start, ..
-                        } => {
-                            if start.id != 0 {
-                                start.id
-                            } else {
-                                duration.id
-                            }
-                        }
-                        ScheduleDefinition::ConfigDailySlots { config_id, .. } => *config_id,
-                        _ => 0,
-                    };
-                    if config_id == 0 || !changes.contains(&config_id) {
-                        continue;
-                    }
-                    let engine = self.engines[index]
-                        .as_ref()
-                        .ok_or_else(|| invalid("context engine binding mismatch"))?;
-                    engine.preflight_setting(
-                        d,
-                        proposal(config_id).as_ref(),
-                        if matches!(clock.trust, ClockTrust::Trusted) {
-                            clock.wall_ms
-                        } else {
-                            None
-                        },
-                    )?;
-                }
+                let wall = clock
+                    .wall_ms
+                    .filter(|_| matches!(clock.trust, ClockTrust::Trusted));
+                self.preflight_consumers(descriptors, &candidates, wall)?;
+            } else if self.sequential_operator {
+                return Err(invalid("invalid operator settings payload"));
             }
             if let Some(fault) = group_fault.or(explicit_fault) {
                 let next_revision = self
@@ -1153,7 +1355,9 @@ impl ContextRuntime {
                 staged.runtime.settings_revision = next_revision;
             }
             staged.runtime.last_event_position = Some(event.position);
-            staged.runtime.event_ids.insert(event.event_id.clone());
+            if !self.sequential_operator {
+                staged.runtime.event_ids.insert(event.event_id.clone());
+            }
         }
         for config in &staged.runtime.configs {
             config.project(inputs);

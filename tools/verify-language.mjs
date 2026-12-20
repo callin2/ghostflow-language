@@ -112,6 +112,7 @@ export const LANGUAGE_TESTS = Object.freeze([
   'tests/percent-admission.test.mjs',
   'tests/portable-package.test.mjs',
   'tests/civil-range-package.test.mjs',
+  'tests/live-range-package.test.mjs',
   'tests/restart-lifecycle.test.mjs',
   'tests/control-runtime-restart-lifecycle.test.mjs',
   'tests/gfb11-periodic-package.test.mjs',
@@ -340,6 +341,8 @@ export const LANGUAGE_TESTS = Object.freeze([
   'tests/ghostdiff.test.mjs',
   'tests/restart-reason-boundary.test.mjs',
   'tests/config-native-wasm-parity.test.mjs',
+  'tests/gfb30.test.mjs',
+  'tests/runtime-parity.test.mjs',
   'tests/estimate-evidence.test.mjs',
   'tests/issue-90-settings-stream.test.mjs',
 ]);

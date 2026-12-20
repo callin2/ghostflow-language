@@ -1177,6 +1177,12 @@ For first and last recorded Git commit dates, run `node <skill>/scripts/docs-ind
 | [tests/fixtures/contribution-134/numeric-threshold.ghost.md](tests/fixtures/contribution-134/numeric-threshold.ghost.md) | Numeric moisture threshold to virtual relay 1 | md |
 | [tests/fixtures/contribution-134/numeric-threshold.input-v1.ghost.md](tests/fixtures/contribution-134/numeric-threshold.input-v1.ghost.md) | Numeric moisture threshold to virtual relay 1 | md |
 
+## tests/fixtures/runtime-parity/
+
+| Path | Title | Type |
+| --- | --- | --- |
+| [tests/fixtures/runtime-parity/program.ghost.md](tests/fixtures/runtime-parity/program.ghost.md) | Scheduled lamp / 예약 조명 | md |
+
 ## tests/reference/
 
 | Path | Title | Type |
@@ -1192,4 +1198,4 @@ For first and last recorded Git commit dates, run `node <skill>/scripts/docs-ind
 | [tests/reference/README.es.md](tests/reference/README.es.md) | Pruebas de aceptación de la Language Reference (por caso) | md |
 | [tests/reference/README.md](tests/reference/README.md) | Language Reference 개별 수용 테스트 | md |
 
-967 documents.
+968 documents.

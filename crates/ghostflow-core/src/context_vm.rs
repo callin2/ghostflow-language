@@ -18,6 +18,14 @@ pub type TimeOfDaySetting = DurationSetting;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScheduleDefinition {
+    CivilPulse {
+        timezone: String,
+        dst_missing: u8,
+        dst_repeated: u8,
+        weekday_mask: u8,
+        // Daily has key zero, literal DailySlots has stable minute + 1 keys.
+        starts: Vec<(u16, u64)>,
+    },
     SolarContext {
         timezone: String,
         latitude: f64,
@@ -441,7 +449,7 @@ pub(crate) fn load_schedule(
         return Err(Error::new("invalid context schedule gap"));
     }
     let definition = match kind {
-        17 if format == 18 => {
+        17 if matches!(format, 18 | 30) => {
             let timezone = text(reader)?;
             let duration_ms = exact(reader)?;
             let count = usize::from(reader.u16()?);
@@ -467,7 +475,7 @@ pub(crate) fn load_schedule(
                 offday,
             }
         }
-        16 | 21 if format == 16 || format == 24 && kind == 21 => {
+        16 | 21 if matches!(format, 16 | 30) || format == 24 && kind == 21 => {
             let timezone = text(reader)?;
             let latitude = reader.f64()?;
             let longitude = reader.f64()?;
@@ -632,7 +640,7 @@ pub(crate) fn load_schedule(
                 dst_repeated,
             }
         }
-        8 | 22 if kind == 8 || format == 24 => {
+        8 | 22 if kind == 8 || matches!(format, 24 | 30) => {
             let timezone = text(reader)?;
             let provider = text(reader)?;
             let high = flag(reader)?;
@@ -720,7 +728,7 @@ pub(crate) fn load_schedule(
                 dst_repeated,
             }
         }
-        15 if matches!(format, 15 | 16 | 18) => {
+        15 if matches!(format, 15 | 16 | 18 | 30) => {
             let timezone = text(reader)?;
             let at_ms = exact(reader)?;
             let calendar = text(reader)?;
@@ -736,7 +744,7 @@ pub(crate) fn load_schedule(
                 dst_repeated,
             }
         }
-        13 if matches!(format, 12 | 13 | 15 | 18 | 19 | 20) => {
+        13 if matches!(format, 12 | 13 | 15 | 18 | 19 | 20 | 30) => {
             if text(reader)? != "UTC" {
                 return Err(Error::new("Range requires UTC timezone"));
             }
@@ -808,7 +816,7 @@ pub(crate) fn load_schedule(
                 start,
             }
         }
-        19 if format == 21 => {
+        19 if matches!(format, 21 | 30) => {
             let timezone = text(reader)?;
             let duration_ms = exact(reader)?;
             let count = usize::from(reader.u16()?);
@@ -836,7 +844,7 @@ pub(crate) fn load_schedule(
                 dst_repeated,
             }
         }
-        14 if format == 14 => ScheduleDefinition::AtPulse {
+        14 if matches!(format, 14 | 30) => ScheduleDefinition::AtPulse {
             at_ms: {
                 let at = exact(reader)?;
                 if at > 253_402_300_799_999 {
@@ -845,7 +853,7 @@ pub(crate) fn load_schedule(
                 at
             },
         },
-        24 | 25 if format == 28 => {
+        24 | 25 if matches!(format, 28 | 30) => {
             let at_ms = exact(reader)?;
             let duration_ms = exact(reader)?;
             let dst_missing = reader.u8()?;
@@ -868,7 +876,7 @@ pub(crate) fn load_schedule(
                 weekday_mask,
             }
         }
-        20 if format == 23 => {
+        20 if matches!(format, 23 | 30) => {
             let at_ms = exact(reader)?;
             let duration_ms = exact(reader)?;
             if at_ms > 253_402_300_799_999
@@ -895,7 +903,9 @@ pub(crate) fn load_schedule(
             ));
         }
     }
-    let clock_hold_ms = if matches!(format, 13 | 15 | 16 | 24) {
+    let clock_hold_ms = if matches!(format, 13 | 15 | 16 | 24)
+        || format == 30 && matches!(kind, 8 | 16 | 21 | 22)
+    {
         let hold = exact(reader)?;
         if hold != 0
             && !matches!(

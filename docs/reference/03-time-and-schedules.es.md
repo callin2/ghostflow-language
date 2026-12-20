@@ -597,6 +597,7 @@ schedule morning_watering: Daily {
 - Restaurar en un arranque nuevo no reanuda ni vuelve a admitir una ocurrencia que ya se consumió. La ocurrencia siguiente usa la duración o el inicio restaurados.
 - Un intervalo no consumido que sigue abierto solo puede admitir su tiempo restante.
 - Agotar la capacidad terminal rechaza el escaneo de forma atómica. Las identidades nunca se podan en silencio.
+- En el perfil secuencial de operador (§5.2), Range UTC con inicio editable o TimeSlots guarda el último día UTC consumido por sitio y clave de fila actual (1 para un escalar). Ese día y los anteriores siguen cerrados tras cambios de hora, retrocesos o restauraciones. Una pausa solo se reanuda en el mismo arranque. Las claves eliminadas no vuelven; el espacio depende de las filas y no del tiempo de ejecución.
 
 **Admisión tardía para Run.** El intervalo de admisión tardía es semiabierto, por lo que no se produce ninguna admisión nueva en su límite final. Para una hora planificada de las 08:00, `run(5min, within(10min))` admitido a las 08:02 funciona con el reloj monotónico hasta las 08:07.
 
@@ -750,6 +751,7 @@ Una cobertura insuficiente y los datos mal formados nunca conducen a una nueva a
 - `gap` es una política de observación del reloj. No acorta la cobertura de datos ni descarta un Range abierto como si fuera un pulso.
 - Una vez admitido, un temporizador conserva su plazo monotónico fijo aunque se pierda la confianza en la hora de pared o esta se corrija.
 - Los puntos de control conservan las identidades consumidas para la deduplicación al reiniciar y nunca reanudan un temporizador admitido. Solo una ocurrencia abierta no consumida puede admitir un intervalo parcial.
+- En los Range civiles fijos, la última fecha local de inicio consumida cierra todas las anteriores, incluso tras atrasar el reloj o reiniciar. En esa fecha se distinguen cada inicio y cada repetición de hora. Así se limita el historial sin perder un segundo inicio el mismo día. Leer el reloj o un plan futuro no adelanta la fecha.
 
 **Por qué:** el intervalo vigente después de medianoche puede provenir del plan de ayer. Mantener la conversión IANA del host separada de la validación de datos y la admisión en Rust permite que las ocurrencias validadas se ejecuten con la misma semántica de Range. Este contrato admite la simulación determinista de GhostFlow compilado. No define el cumplimiento normativo de semáforos en vías públicas ni valida el control físico.
 

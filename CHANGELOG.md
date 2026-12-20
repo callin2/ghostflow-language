@@ -8,6 +8,18 @@ Daily and DailySlots runtimes can now export and restore exact-Program terminal 
 
 ## Unreleased
 
+### 2026-12-17 — Bounded fixed civil Range history (Reference §3)
+
+Daily operation no longer fills the terminal ledger. GFES7 stores the latest consumed local start date and separate slot/fold masks. Valid GFES2 lists are imported, including full 64-entry records. Earlier dates stay closed after restart or rewind. Older runtimes reject GFES7; bytecode and runtime ABI are unchanged. `tests/civil-range-runtime.test.mjs` compares native and WASM execution across 400 days.
+
+### 2026-12-17 — Unified control target (Reference §1)
+
+`<!-- ghostflow:gfb30 -->` selects one GFB1 version 30 program for settings, schedules and control. The simulator and native runner can now replay the same typed clock, setting edits and logical inputs. Unknown or repeated target directives fail compilation. Signed unified programs require matching execution semantics, ABI and features; a different compiler build alone does not reject them.
+
+### 2026-12-14 — Sequential operator checkpoints (Reference §§3, 5.2)
+
+The opt-in Rust profile accepts `operator-32` at revision 32 instead of exhausting a 32-entry history. GFCX5 replaces sequential IDs and live UTC Range history with a revision and per-row days. It imports validated sequential GFCX4 records; default hosts retain explicit histories. Native `context_runtime_tests::sequential` covers 1,000 edits, eight daily starts for a year, rewind and restart.
+
 ### 2026-12-10 - Preserve producer faults on numeric input packets ([#531](https://github.com/callin2/ghostflow-language/issues/531))
 
 The reference WASM host no longer replaces an explicit input fault with `Invalid` merely because the numeric payload is unusable. For example, an `Int` packet carrying `Disconnected` and `0.5` now reaches `case` as `Disconnected`, while the same payload with `Good` is still `Invalid` (Reference §4.2). Malformed packet field types remain errors. Plain and framed WASM regressions cover both fault reasons and authored responses; source, GFB and ABI formats are unchanged.

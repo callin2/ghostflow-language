@@ -251,6 +251,12 @@ export class FramedGhostFlowRuntime {
     this.#bytes(encodeContextActivation(profile), (p, n) =>
       this.#check(this.wasm.gf_frame_activate_context(this.handle, p, n)));
   }
+  activateBankContext(profile, owner, resourceId) {
+    this.#live();
+    if (!this.wasm.gf_frame_activate_bank_context) throw new Error('WASM lacks unified-budget-v1 activation');
+    this.#bytes(encodeContextActivation(profile), (p, n) =>
+      this.#check(this.wasm.gf_frame_activate_bank_context(this.handle, p, n, owner, resourceId)));
+  }
   activateSchedules(profile) {
     this.#live();
     validateSolarActivation(profile);

@@ -43,14 +43,15 @@ function legacyStep(runtime, row) {
   return runtime.trace;
 }
 
-test('debounce private states commit atomically and replay identically on native and both WASM ABIs', async t => {
-  const artifact = await compile(`control AtomicDebounce {
+for (const marker of ['', '<!-- ghostflow:gfb30 -->']) test(`debounce atomic replay on native and both WASM ABIs ${marker}`, async t => {
+  const artifact = await compileSource(`${marker}\n# Atomic\n\n\`\`\`ghost\ncontrol AtomicDebounce {
     input start: Bool; input divisor: Number;
     signal stable = debounce(start |> recover(false), stable_for: 2s, initial: false);
     state accepted: Number = 0.0; accepted' = accepted + 1.0;
     output result: Bool; output guard: Int;
     result <- stable; guard <- 1 div int_exact(divisor |> recover(0.0));
-  }`);
+  }\n\`\`\`\n`, {filename:'debounce-runtime.ghost.md'});
+  if (marker) assert.equal(artifact.bytes[4],30);
   const tape = [
     frame(0, 100, { start: true, divisor: 1 }),
     frame(1, 2099, { start: true, divisor: 1 }),

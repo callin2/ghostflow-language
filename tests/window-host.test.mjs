@@ -42,8 +42,8 @@ test('window host compiles all physical operations with format 4 descriptors', a
 });
 
 for (const [label, instantiate] of [['legacy', ControlRuntime.instantiate], ['framed', ControlRuntime.instantiateFramed]]) {
-  test(`window host ${label} executes average/min/max/rate with temporal profile`, async t => {
-    const artifact = await compile();
+  for (const unified of [false,true]) test(`window host ${label} executes average/min/max/rate with temporal profile ${unified?'GFB30':'GFB4'}`, async t => {
+    const artifact = unified ? await compileSource('<!-- ghostflow:gfb30 -->\n'+source,{filename:'window-host.ghost.md'}) : await compile();
     const options = { acceptSettings: true, temporal: profile(artifact.manifest.signals[0].sources[0].tag) };
     const runtime = await instantiate.call(ControlRuntime, wasm, artifact, options);
     softwareQualityObservations(runtime);
