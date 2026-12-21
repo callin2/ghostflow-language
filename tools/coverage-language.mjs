@@ -15,7 +15,7 @@ const TESTS = Object.freeze([
   'tests/installed-control-host.test.mjs', 'tests/program-replacement-host.test.mjs',
   'tests/installed-composition.test.mjs',
   'tests/reference-change-lifecycle.test.mjs',
-  'tests/literate.test.mjs', 'tests/policy.test.mjs',
+  'tests/literate.test.mjs', 'tests/submitted-source.test.mjs', 'tests/policy.test.mjs',
   'tests/output-conformance.test.mjs', 'tests/schedule.test.mjs', 'tests/scheduled-admission.test.mjs',
   'tests/signals-wasm.test.mjs', 'tests/station-wasm.test.mjs', 'tests/accounting-wasm.test.mjs', 'tests/rolling-output-owner-wasm.test.mjs', 'tests/toolchain.test.mjs',
   // Compiler diagnostics and temporal lowering suites exercise the public
