@@ -26,7 +26,7 @@ const nativePath = path.join(root, 'target/release/examples/scan_tape' + (proces
 
 test('REF-01-055 typed values retain identity through verified portable handoff, Interaction Schema and native/WASM execution', async () => {
   const link = '// ghostflow:link id=GF-INT-REF-01-055 relation=implements\n';
-  const source = '# Typed value boundaries\n\n<!-- ghostflow:anchor id=GF-INT-REF-01-055 kind=intent status=confirmed origin=user -->\n'
+  const source = '<!-- ghostflow:gfb30 -->\n# Typed value boundaries\n\n<!-- ghostflow:anchor id=GF-INT-REF-01-055 kind=intent status=confirmed origin=user -->\n'
     + 'Retain the authored type of each state through execution and read-only observation.\n\n```ghost\ncontrol TypeBoundaries {\n'
     + link + 'state percent: Percent = 30%;\n' + link + 'state number: Number = 30.0;\n'
     + link + 'state duration: Duration = 30ms;\n' + link + 'state clock: TimeOfDay = time`06:00`;\n'
@@ -42,16 +42,16 @@ test('REF-01-055 typed values retain identity through verified portable handoff,
   assert.deepEqual(artifact.manifest.outputs, expectedPorts);
   const identity = {
     compilerRevision: 'ref-01-055-test-compiler', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-    runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'virtual-ref-01-055-v1',
+    runtimeAbi: 'GhostFlow/unified-scan-v1', bindingRevision: 'virtual-ref-01-055-v1',
     // Numeric transport categories coexist with the retained language types.
     requiredCapabilities: expectedPorts.map(port => ({ kind: 'actuator', name: port.name, type: 'number' })),
   };
   const key = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']);
   const buildOptions = {
     signers: [{ keyId: 'ref-01-055-test-key', privateKey: key.privateKey }],
-    verifyCompilation: (text, { filename }) => compileSource(text, { filename }),
+    filename: 'ref-01-055.ghost.md',
   };
-  const packageValue = await buildPortablePackage(artifact, identity, buildOptions);
+  const packageValue = await buildPortablePackage(source, identity, buildOptions);
   const verified = await verifyPortablePackage(packageValue, {
     trustedKeys: [{ keyId: 'ref-01-055-test-key', publicKey: key.publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision,
@@ -107,7 +107,7 @@ test('REF-01-055 typed values retain identity through verified portable handoff,
   assert.equal(schedule.manifest.schedules[0].slots[0] * 60_000, snapshot.observations[3].value);
   const forged = structuredClone(artifact);
   forged.manifest.outputs[0].type = 'Number';
-  await assert.rejects(buildPortablePackage(forged, identity, buildOptions), error => error.code === 'compilation-mismatch');
+  await assert.rejects(buildPortablePackage(forged, identity, buildOptions), error => error.code === 'invalid-source');
   const forgedSchema = structuredClone(received.interactionSchema);
   forgedSchema.descriptors[0].sourceType = { kind: 'builtin', name: 'Number', unit: null };
   assert.throws(() => prepareCompletedScanSnapshot({ compilation: received, schema: forgedSchema, runId: 'run.ref-01-055' }), /interaction schema:/);

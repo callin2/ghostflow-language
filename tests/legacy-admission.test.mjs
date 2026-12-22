@@ -8,7 +8,7 @@ import { compileControl } from '../tools/control.mjs';
 import { previewLegacyScalarMigration, inspectLegacyAdmissionSource, assertLegacyAdmissionTarget,
   validateLegacyAdmission, preflightLegacyAdmission } from '../tools/legacy-admission.mjs';
 import { ControlRuntime, selectControlRuntimeEntry } from '../runtimes/wasm/control-runtime.mjs';
-import { buildPortablePackage, verifyPortablePackage } from '../tools/portable-package.mjs';
+import { verifyPortablePackage } from '../tools/portable-package.mjs';
 import { verifyArtifactSourceMap } from '../tools/toolchain.mjs';
 
 const source = '# Preserved intent\n\n```ghost\ncontrol latch {\n input start, stop: Bool;\n state running: Bool = false;\n output pump: Bool;\n running\' = if stop then false else running || start;\n pump <- running\';\n}\n```\n\nOriginal history stays unchanged.\n';
@@ -37,14 +37,13 @@ test('source exports and signed packages replay the guarded compiler without los
     sourceDocument:artifact.sourceDocument,nodes:artifact.sourceMap,lines:artifact.extractionMap,
     traceMetadata:artifact.traceMetadata,interactionSchema:artifact.interactionSchema,interactionSourceIdentity:artifact.interactionSourceIdentity};
   assert.deepEqual(verifyArtifactSourceMap(map,artifact.bytes,{manifest:artifact.manifest}),artifact.sourceDocument);
-  const keys=await crypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const {pkg:signed, publicKey:raw}=JSON.parse(fs.readFileSync(new URL('./fixtures/history/legacy-admission-v1.json',import.meta.url),'utf8'));
+  const publicKey=await crypto.subtle.importKey('raw',Buffer.from(raw,'base64'),'Ed25519',false,['verify']);
   const identity={compilerRevision:'test-legacy-admission-v1',runtimeSemantics:'GhostFlow/runtime-semantics-v1',
     runtimeAbi:'GhostFlow/framed-scan-abi-v1',bindingRevision:'test-binding-v1',requiredCapabilities:[
       {kind:'input',name:'start',type:'bool'},{kind:'input',name:'stop',type:'bool'},{kind:'actuator',name:'pump',type:'bool'}]};
-  const signed=await buildPortablePackage(artifact,identity,{signers:[{keyId:'legacy-test',privateKey:keys.privateKey}],
-    verifyCompilation:(text,options)=>compileSourceSync(text,options),onDiagnostic:()=>{}});
   let loaded=false;
-  const verified=await verifyPortablePackage(signed,{trustedKeys:[{keyId:'legacy-test',publicKey:keys.publicKey}],revokedKeyIds:[],
+  const verified=await verifyPortablePackage(signed,{trustedKeys:[{keyId:'legacy-test',publicKey}],revokedKeyIds:[],
     expectedCompilerRevision:identity.compilerRevision,supportedRuntimeSemantics:[identity.runtimeSemantics],supportedRuntimeAbis:[identity.runtimeAbi],
     supportedManifestFormats:['GhostFlow/control-v1'],availableCapabilities:identity.requiredCapabilities,expectedBindingRevision:identity.bindingRevision,
     verifyBytecode:async(bytes,{manifest})=>{const runtime=await ControlRuntime.instantiateFramed(wasm,{bytes,manifest});runtime.dispose();loaded=true;return true;}});
