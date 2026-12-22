@@ -8,11 +8,11 @@ test('At executable artifacts remain outside the current signed package profile'
   const compilation = await compileSource(atSource(), { filename: 'at-package.ghost.md' });
   assert.equal(new DataView(compilation.bytes.buffer, compilation.bytes.byteOffset).getUint16(4, true), 14);
   assert.equal(compilation.manifest.format, 'GhostFlow/control-v13');
-  let replayed = false;
-  await assert.rejects(() => buildPortablePackage(compilation, {
+  const submitted = `<!-- ghostflow:gfb30 -->\n${atSource()}`;
+  await assert.rejects(() => buildPortablePackage(submitted, {
     compilerRevision: 'at-package-test',
     runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-    runtimeAbi: 'GhostFlow/context-scan-abi-v5',
+    runtimeAbi: 'GhostFlow/unified-scan-v1',
     requiredCapabilities: [
       { kind: 'sensor', name: 'allow', type: 'bool' },
       { kind: 'actuator', name: 'alarm', type: 'bool' },
@@ -20,7 +20,6 @@ test('At executable artifacts remain outside the current signed package profile'
     bindingRevision: 'at-package-test',
   }, {
     signers: [],
-    verifyCompilation: async (...args) => { replayed = true; return compileSource(...args); },
+    filename: 'at-package.ghost.md',
   }), error => error instanceof PortablePackageError && error.code === 'unsupported-bytecode-version');
-  assert.equal(replayed, false, 'unsupported execution must be rejected before signing replay');
 });
