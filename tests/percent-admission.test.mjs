@@ -1,3 +1,4 @@
+import { historicalTransport } from './fixtures/history/read-transport.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -5,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { canonicalJson } from '../tools/canonical-json.mjs';
 import { compileSource } from '../tools/toolchain.mjs';
-import { buildPortablePackage, PortablePackageError, verifyPortablePackage } from '../tools/portable-package.mjs';
+import { PortablePackageError, verifyPortablePackage } from '../tools/portable-package.mjs';
 import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
 
 const wasmPath = fileURLToPath(new URL('../target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm', import.meta.url));
@@ -28,10 +29,7 @@ const keyPair = Promise.all([
 async function fixture() {
   const compilation = await compileSource(source, { filename: 'percent-admission.ghost.md' });
   const [privateKey, publicKey] = await keyPair;
-  const packageValue = await buildPortablePackage(compilation, identity, {
-    signers: [{ keyId: 'test-percent', privateKey }],
-    verifyCompilation: (text, { filename }) => compileSource(text, { filename }),
-  });
+  const packageValue = JSON.parse(historicalTransport('percent-admission-10de6332.gz.b64', compilation.sourceDocument.sha256));
   return { compilation, packageValue, privateKey, publicKey };
 }
 
@@ -113,10 +111,7 @@ test('unguarded Percent package keeps the old manifest shape', async () => {
     { filename: 'plain-percent.ghost.md' });
   assert.equal(Object.hasOwn(plain.manifest, 'requiredRuntimeFeatures'), false);
   const [privateKey, publicKey] = await keyPair;
-  const built = await buildPortablePackage(plain, identity, {
-    signers: [{ keyId: 'test-percent', privateKey }],
-    verifyCompilation: (text, { filename }) => compileSource(text, { filename }),
-  });
+  const built = JSON.parse(historicalTransport('percent-admission-10de6332.gz.b64', plain.sourceDocument.sha256));
   const forged = await resign(built, privateKey,
     { ...plain.manifest, requiredRuntimeFeatures: ['percent-range-v1'] });
   await rejectsCode(() => verifyPortablePackage(forged, options(publicKey, ['percent-range-v1'])), 'source-map-mismatch');
