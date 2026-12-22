@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { compileSource } from '../tools/toolchain.mjs';
 import { canonicalJson } from '../tools/canonical-json.mjs';
-import { buildPortablePackage, verifyPortablePackage, PortablePackageError } from '../tools/portable-package.mjs';
+import { verifyPortablePackage, PortablePackageError } from '../tools/portable-package.mjs';
 
 const encode = value => new TextEncoder().encode(canonicalJson(value));
 const digest = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
@@ -10,18 +11,17 @@ const source = '# Window package\n\n```ghost\ncontrol WindowPackage {\n  input t
 
 test('signed window metadata preserves canonical descriptors and rejects re-signed substitutions', async t => {
   const compilation = await compileSource(source, { filename: 'window-package.ghost.md' });
-  const key = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const privateKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex').toString('base64url'), d: Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60','hex').toString('base64url') }, 'Ed25519', false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('raw', Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex'), 'Ed25519', false, ['verify']);
   const keyId = 'window-package-test-key';
   const identity = {
     compilerRevision: 'window-package-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
     runtimeAbi: 'GhostFlow/framed-scan-abi-v1', requiredCapabilities: [{ kind: 'sensor', name: 'temperature', type: 'number' }], bindingRevision: 'window-test-binding',
   };
-  const packaged = await buildPortablePackage(compilation, identity, {
-    signers: [{ keyId, privateKey: key.privateKey }], verifyCompilation: compileSource,
-  });
+  const packaged = JSON.parse(readFileSync(new URL('./fixtures/history/window-v4-10de6332.json', import.meta.url), 'utf8'));
   let loaderCalls = 0;
   const options = {
-    trustedKeys: [{ keyId, publicKey: key.publicKey }], revokedKeyIds: [],
+    trustedKeys: [{ keyId, publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision,
     supportedRuntimeSemantics: [identity.runtimeSemantics], supportedRuntimeAbis: [identity.runtimeAbi],
     supportedManifestFormats: ['GhostFlow/control-v4'], availableCapabilities: identity.requiredCapabilities,
@@ -70,7 +70,7 @@ test('signed window metadata preserves canonical descriptors and rejects re-sign
     const payload = encode(changed.payload);
     changed.payloadSha256 = await digest(payload);
     changed.signatures = [{ algorithm: 'Ed25519', keyId,
-      signatureBase64: Buffer.from(await crypto.subtle.sign('Ed25519', key.privateKey, payload)).toString('base64') }];
+      signatureBase64: Buffer.from(await crypto.subtle.sign('Ed25519', privateKey, payload)).toString('base64') }];
     const before = loaderCalls;
     await assert.rejects(() => verifyPortablePackage(changed, options), error => {
       assert.ok(error instanceof PortablePackageError);
