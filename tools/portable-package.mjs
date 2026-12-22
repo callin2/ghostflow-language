@@ -928,6 +928,11 @@ export async function verifyPortablePackage(packageValue, options = {}) {
     // source lowering below; a signature cannot substitute instance provenance.
   }
   if (weekdayManifest) manifestKeys.push('weekdayConditions');
+  if (profileVersion === '30' && !weekdayManifest && Object.hasOwn(manifest, 'calendarConditions')) {
+    for (const key of ['calendars', 'calendarConditions']) {
+      if (Object.hasOwn(manifest, key)) manifestKeys.push(key);
+    }
+  }
   if (profileVersion === '29' || profileVersion === '30' && manifest.rollingOutput) manifestKeys.push('rollingOutput');
   if (civilManifest || weekdayManifest || calendarManifest) {
     for (const key of ['providers', 'calendars', 'naturalConditions', 'calendarConditions', 'accounting', 'resources', 'objectives', 'adaptSettings']) {
