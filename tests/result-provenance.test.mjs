@@ -123,15 +123,16 @@ test('GF-TEST-result-provenance-tamper: canonical replay rejects removed or forg
 });
 
 test('GF-TEST-result-provenance-package: signed valid evidence loads; re-signed forged evidence rejects before WASM loader', async () => {
-  const compilation = await compileSource(source, { filename });
+  const submitted = `<!-- ghostflow:gfb30 -->\r\n${source}`;
+  const compilation = await compileSource(submitted, { filename });
   const keys = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']);
   const keyId = 'result-provenance-test';
-  const identity = { compilerRevision: 'issue531-canonical-input-candidate', runtimeSemantics: 'GhostFlow/runtime-semantics-v1', runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'result-provenance-input-v2', requiredCapabilities: [
+  const identity = { compilerRevision: 'issue531-canonical-input-candidate', runtimeSemantics: 'GhostFlow/runtime-semantics-v1', runtimeAbi: 'GhostFlow/unified-scan-v1', bindingRevision: 'result-provenance-input-v2', requiredCapabilities: [
     { kind: 'sensor', name: 'choose', type: 'bool' }, { kind: 'sensor', name: 'reading', type: 'number' },
     { kind: 'actuator', name: 'value', type: 'number' }, { kind: 'actuator', name: 'clockReady', type: 'bool' }, { kind: 'actuator', name: 'calendarReady', type: 'bool' },
     { kind: 'actuator', name: 'temporalReady', type: 'bool' },
   ] };
-  const packageValue = await buildPortablePackage(compilation, identity, { signers: [{ keyId, privateKey: keys.privateKey }], verifyCompilation: (text, options) => compileSource(text, options) });
+  const packageValue = await buildPortablePackage(submitted, identity, { filename, signers: [{ keyId, privateKey: keys.privateKey }] });
   let loads = 0;
   const options = { trustedKeys: [{ keyId, publicKey: keys.publicKey }], revokedKeyIds: [], expectedCompilerRevision: identity.compilerRevision,
     supportedRuntimeSemantics: [identity.runtimeSemantics], supportedRuntimeAbis: [identity.runtimeAbi], supportedManifestFormats: [compilation.manifest.format], availableCapabilities: identity.requiredCapabilities,
