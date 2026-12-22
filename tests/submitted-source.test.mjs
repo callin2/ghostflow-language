@@ -54,9 +54,17 @@ test('new issuance preserves signed submission bytes; historical replay still ve
     const artifact = await compile(raw.toString(), { filename });
     assert.equal(artifact.bytes[4], version);
     const identity = { compilerRevision: 'test', bindingRevision: 'fixture', runtimeSemantics: profile.runtimeSemantics, runtimeAbi, requiredCapabilities };
-    const pkg = await buildPortablePackage(artifact, identity, { signers: [{ keyId: 'fixture', privateKey }], verifyCompilation: compile });
+    let pkg, verificationKey;
+    if (version === 30) {
+      pkg = await buildPortablePackage(raw.toString(), identity, { filename, signers: [{ keyId: 'fixture', privateKey }] });
+      verificationKey = publicKey;
+    } else {
+      const historical = JSON.parse(readFileSync(new URL('./fixtures/history/submitted-unmarked-10de6332.json', import.meta.url), 'utf8'));
+      pkg = historical.pkg;
+      verificationKey = await crypto.subtle.importKey('raw', Buffer.from(historical.publicKey, 'base64'), 'Ed25519', false, ['verify']);
+    }
     assert.deepEqual(Buffer.from(pkg.payload.source.contentBase64, 'base64'), raw);
-    await verifyPortablePackage(pkg, { trustedKeys: [{ keyId: 'fixture', publicKey }], revokedKeyIds: [],
+    await verifyPortablePackage(pkg, { trustedKeys: [{ keyId: 'fixture', publicKey: verificationKey }], revokedKeyIds: [],
       expectedCompilerRevision: identity.compilerRevision, expectedBindingRevision: identity.bindingRevision,
       supportedRuntimeSemantics: [identity.runtimeSemantics], supportedRuntimeAbis: [runtimeAbi], supportedManifestFormats: [artifact.manifest.format],
       availableCapabilities: requiredCapabilities, verifyBytecode: bytes => { vm.load(bytes); return true; } });
