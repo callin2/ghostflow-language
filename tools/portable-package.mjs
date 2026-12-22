@@ -1154,9 +1154,6 @@ export async function verifyPortablePackage(packageValue, options = {}) {
         throw new Error('window source sensors do not match canonical source lowering');
       }
     }
-    if (profileVersion === '30' && canonicalJson(replay.manifest) !== canonicalJson(manifest)) {
-      throw new Error('GFB30 replay mismatch');
-    }
     const sampleBindings = entries => entries.map(entry => ({
       name: entry.name,
       ...Object.fromEntries(['samplePresentInput', 'sampleEpochInput', 'sampleIdInput', 'sampleTimestampInput']
@@ -1169,6 +1166,9 @@ export async function verifyPortablePackage(packageValue, options = {}) {
       if (canonicalJson(manifest[field] ?? []) !== canonicalJson(replay.manifest[field] ?? [])) {
         throw new Error(`${field} typed quality descriptors do not match canonical source lowering`);
       }
+    }
+    if (profileVersion === '30' && canonicalJson(replay.manifest) !== canonicalJson(manifest)) {
+      throw new Error('GFB30 replay mismatch');
     }
     if (sourceMap.traceMetadata === null) {
       if (sourceMapRequiresTraceMetadata(replay.sourceMap) || replay.traceMetadata.resultSites.length) throw new Error('trace metadata is required for this source map');

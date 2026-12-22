@@ -382,20 +382,22 @@ test('canonical input composition routes one root observation to a pinned privat
 });
 
 test('signed portable package retains quality input capabilities, source and WASM admission', async t => {
-  const artifact = compile(parity.replace('input request: Bool;', 'input count: Int; output total: Int; total <- count |> recover(-7); input request: Bool;'));
+  const source = '<!-- ghostflow:gfb30 -->\n' + document(parity.replace('input request: Bool;', 'input count: Int; output total: Int; total <- count |> recover(-7); input request: Bool;'));
+  const filename = 'input.ghost.md';
+  const artifact = compileSourceSync(source, { filename });
   const keys = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']);
   const identity = {
     compilerRevision: 'issue531-candidate', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-    runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'explicit-quality-input-v1',
+    runtimeAbi: 'GhostFlow/unified-scan-v1', bindingRevision: 'explicit-quality-input-v1',
     requiredCapabilities: [
       { kind: 'sensor', name: 'request', type: 'bool' }, { kind: 'sensor', name: 'reading', type: 'number' },
       { kind: 'sensor', name: 'count', type: 'int' }, { kind: 'actuator', name: 'total', type: 'int' },
       { kind: 'actuator', name: 'enabled', type: 'bool' }, { kind: 'actuator', name: 'value', type: 'number' },
     ],
   };
-  const packageValue = await buildPortablePackage(artifact, identity, {
+  const packageValue = await buildPortablePackage(source, identity, {
+    filename,
     signers: [{ keyId: 'ephemeral-test-key', privateKey: keys.privateKey }],
-    verifyCompilation: (source, options) => compileSourceSync(source, options),
   });
   let loaderCalls = 0;
   const options = {
