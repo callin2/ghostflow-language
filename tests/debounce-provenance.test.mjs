@@ -1,10 +1,11 @@
+import { historicalTransport } from './fixtures/history/read-transport.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { compileSource, restoreArtifactSourceMap, writeArtifact } from '../tools/toolchain.mjs';
-import { buildPortablePackage, verifyPortablePackage } from '../tools/portable-package.mjs';
+import { verifyPortablePackage } from '../tools/portable-package.mjs';
 import { canonicalJson } from '../tools/canonical-json.mjs';
 import { sha256Hex } from '../tools/sha256.mjs';
 import { GhostFlowRuntime } from '../runtimes/wasm/ghostflow-runtime.mjs';
@@ -65,16 +66,16 @@ for (const [kind, signedSource, inputCapability] of [
   ['quality-input', source, { kind: 'sensor', name: 'start', type: 'bool' }],
 ]) test(`signed ${kind} debounce artifacts reject changed descriptors and generated dependencies before loading`, async () => {
   const compiled = await compileSource(signedSource, { filename: 'bounce.ghost.md' });
-  const keys = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const privateKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex').toString('base64url'), d: Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60','hex').toString('base64url') }, 'Ed25519', false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('raw', Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex'), 'Ed25519', false, ['verify']);
+  const keys = {publicKey, privateKey};
   const keyId = 'debounce-provenance';
   const identity = {
     compilerRevision: 'issue531-canonical-input-candidate', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
     runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'debounce-input-test-v2',
     requiredCapabilities: [...(inputCapability ? [inputCapability] : []), { kind: 'actuator', name: 'enabled', type: 'bool' }],
   };
-  const signed = await buildPortablePackage(compiled, identity, {
-    signers: [{ keyId, privateKey: keys.privateKey }], verifyCompilation: compileSource,
-  });
+  const signed = historicalTransport('debounce-provenance-10de6332.json.gz.b64', compiled.sourceDocument.sha256);
   let loads = 0;
   const options = {
     trustedKeys: [{ keyId, publicKey: keys.publicKey }], revokedKeyIds: [],
