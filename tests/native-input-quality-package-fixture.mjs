@@ -1,33 +1,13 @@
 // New canonical-input revision. Historical portable fixtures remain untouched.
-import { compileSourceSync } from '../tools/compile-source.mjs';
-import { buildPortablePackage, serializePortablePackage } from '../tools/portable-package.mjs';
+import { readFileSync } from 'node:fs';
+import { serializePortablePackage } from '../tools/portable-package.mjs';
 import { canonicalJson } from '../tools/canonical-json.mjs';
 
 const scenario = process.argv[2] ?? 'valid';
-const source = '# Canonical quality acquisition package\n\n```ghost\n' + `control InputQualityPackage {
-  input count: Int { valid = -2147483648 .. 2147483647; recover_after = 2 samples; }
-  input observation: Bool;
-  output total: Int;
-  total <- count |> recover(-7);
-}` + '\n```\n';
-const compilation = compileSourceSync(source, { filename: 'input-quality-package.ghost.md' });
 // Existing RFC 8032 public test key; this is fixture signing, not a credential.
 const privateDer = Buffer.from('302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60', 'hex');
 const privateKey = await crypto.subtle.importKey('pkcs8', privateDer, 'Ed25519', false, ['sign']);
-const identity = {
-  compilerRevision: 'issue531-candidate', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-  runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'canonical-input-quality-v1',
-  requiredCapabilities: [
-    { kind: 'sensor', name: 'count', type: 'int' },
-    { kind: 'sensor', name: 'observation', type: 'bool' },
-    { kind: 'actuator', name: 'total', type: 'int' },
-  ],
-};
-const signed = await buildPortablePackage(compilation, identity, {
-  signers: [{ keyId: 'test-current-2026', privateKey }],
-  verifyCompilation: (text, options) => compileSourceSync(text, options),
-});
-const packageValue = structuredClone(signed);
+const packageValue = JSON.parse(readFileSync(new URL('./fixtures/history/input-quality-10de6332.json', import.meta.url), 'utf8'));
 if (scenario !== 'valid') {
   const manifest = JSON.parse(Buffer.from(packageValue.payload.manifest.contentBase64, 'base64').toString('utf8'));
   const count = manifest.sensors.find(sensor => sensor.name === 'count');
