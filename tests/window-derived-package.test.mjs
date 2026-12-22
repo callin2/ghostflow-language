@@ -6,7 +6,8 @@ import { sha256Hex } from '../tools/sha256.mjs';
 import { compileSource } from '../tools/toolchain.mjs';
 
 const filename = 'window-derived-package.ghost.md';
-const source = `# Signed nested windows
+const source = `<!-- ghostflow:gfb30 -->
+# Signed nested windows
 
 This complete document is the authoritative control source.
 
@@ -53,15 +54,15 @@ test('signed nested-window package pins manifest and source-trace evidence depen
   const identity = {
     compilerRevision: 'window-derived-package-test',
     runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-    runtimeAbi: 'GhostFlow/framed-scan-abi-v1',
+    runtimeAbi: 'GhostFlow/unified-scan-v1',
     bindingRevision: 'window-derived-package-v1',
     requiredCapabilities: [
       { kind: 'sensor', name: 'reading', type: 'number' },
       { kind: 'actuator', name: 'maximum', type: 'number' },
     ],
   };
-  const packaged = await buildPortablePackage(compilation, identity, {
-    signers: [{ keyId, privateKey: key.privateKey }], verifyCompilation: compileSource,
+  const packaged = await buildPortablePackage(source, identity, {
+    filename, signers: [{ keyId, privateKey: key.privateKey }],
   });
   let loaderCalls = 0;
   const options = {

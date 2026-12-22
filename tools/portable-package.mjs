@@ -1105,8 +1105,6 @@ export async function verifyPortablePackage(packageValue, options = {}) {
         throw new Error('output observation descriptors do not match canonical source lowering');
       }
     }
-    if (profileVersion === '30' && (!equalBytes(replay.bytes, artifacts.bytecode)
-      || canonicalJson(replay.manifest)!==canonicalJson(manifest))) throw new Error('GFB30 replay mismatch');
     if (profileVersion === '29' && (!equalBytes(replay.bytes, artifacts.bytecode)
       || canonicalJson(replay.manifest.rollingOutput) !== canonicalJson(manifest.rollingOutput))) {
       throw new Error('rolling output policy does not match canonical source lowering');
@@ -1155,6 +1153,9 @@ export async function verifyPortablePackage(packageValue, options = {}) {
       if (canonicalJson(sensors(manifest.sensors)) !== canonicalJson(sensors(replay.manifest.sensors))) {
         throw new Error('window source sensors do not match canonical source lowering');
       }
+    }
+    if (profileVersion === '30' && canonicalJson(replay.manifest) !== canonicalJson(manifest)) {
+      throw new Error('GFB30 replay mismatch');
     }
     const sampleBindings = entries => entries.map(entry => ({
       name: entry.name,

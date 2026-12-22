@@ -83,20 +83,21 @@ test('canonical restore rejects removed, rebound, or incomplete window provenanc
 });
 
 test('signed canonical replay rejects re-signed window source-map substitutions before loading', async () => {
-  const compiled = await compileSource(source, { filename });
+  const submitted = `<!-- ghostflow:gfb30 -->\n${source}`;
+  const compiled = await compileSource(submitted, { filename });
   const keys = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
   const keyId = 'window-provenance-key';
   const identity = {
     compilerRevision: 'issue531-canonical-input-candidate', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-    runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'window-provenance-input-v2',
+    runtimeAbi: 'GhostFlow/unified-scan-v1', bindingRevision: 'window-provenance-input-v2',
     requiredCapabilities: [
       { kind: 'sensor', name: 'choose_a', type: 'bool' },
       { kind: 'sensor', name: 'a', type: 'number' }, { kind: 'sensor', name: 'b', type: 'number' },
       { kind: 'actuator', name: 'average', type: 'number' },
     ],
   };
-  const signed = await buildPortablePackage(compiled, identity, {
-    signers: [{ keyId, privateKey: keys.privateKey }], verifyCompilation: compileSource,
+  const signed = await buildPortablePackage(submitted, identity, {
+    filename, signers: [{ keyId, privateKey: keys.privateKey }],
   });
   let loads = 0;
   const options = {
