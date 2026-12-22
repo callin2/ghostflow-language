@@ -10,22 +10,22 @@ const encode = value => new TextEncoder().encode(canonicalJson(value));
 const digest = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
 
 test('signed Int settings preserve exact bounds and reject malformed metadata before source replay', async t => {
-  const source = '# Int package\n\n```ghost\ncontrol IntPackage { config count: Int = 0 { min = -2147483648; max = 2147483647; step = 1; access = operator; } }\n```\n';
+  const source = '<!-- ghostflow:gfb30 -->\n# Int package\n\n```ghost\ncontrol IntPackage { config count: Int = 0 { min = -2147483648; max = 2147483647; step = 1; access = operator; } }\n```\n';
   const compilation = await compileSource(source, { filename: 'int-settings-package.ghost.md' });
   const key = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
   const keyId = 'int-settings-test-key';
   const identity = {
     compilerRevision: 'int-settings-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-    runtimeAbi: 'GhostFlow/context-scan-abi-v5', requiredCapabilities: [], bindingRevision: 'int-settings-test-binding',
+    runtimeAbi: 'GhostFlow/unified-scan-v1', requiredCapabilities: [], bindingRevision: 'int-settings-test-binding',
   };
-  const packaged = await buildPortablePackage(compilation, identity, {
-    signers: [{ keyId, privateKey: key.privateKey }], verifyCompilation: compileSource,
+  const packaged = await buildPortablePackage(source, identity, {
+    filename: 'int-settings-package.ghost.md', signers: [{ keyId, privateKey: key.privateKey }],
   });
   const options = {
     trustedKeys: [{ keyId, publicKey: key.publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision,
     supportedRuntimeSemantics: [identity.runtimeSemantics], supportedRuntimeAbis: [identity.runtimeAbi],
-    supportedManifestFormats: ['GhostFlow/control-v10'], availableCapabilities: [],
+    supportedManifestFormats: ['GhostFlow/control-v30'], availableCapabilities: [],
     expectedBindingRevision: identity.bindingRevision, verifyBytecode: async () => true,
   };
   const verified = await verifyPortablePackage(packaged, options);
@@ -33,10 +33,10 @@ test('signed Int settings preserve exact bounds and reject malformed metadata be
   assert.equal(verified.manifest.configs[0].settings.max, 2147483647);
 
   for (const { value, min, max, step } of validIntSettings) await t.test(`valid Int grid ${value}/${step}`, async () => {
-    const validSource = `# Int package\n\n\`\`\`ghost\ncontrol IntPackage { config count: Int = ${value} { min = ${min}; max = ${max}; step = ${step}; access = operator; } }\n\`\`\`\n`;
+    const validSource = `<!-- ghostflow:gfb30 -->\n# Int package\n\n\`\`\`ghost\ncontrol IntPackage { config count: Int = ${value} { min = ${min}; max = ${max}; step = ${step}; access = operator; } }\n\`\`\`\n`;
     const validCompilation = await compileSource(validSource, { filename: 'int-settings-package.ghost.md' });
-    const validPackage = await buildPortablePackage(validCompilation, identity, {
-      signers: [{ keyId, privateKey: key.privateKey }], verifyCompilation: compileSource,
+    const validPackage = await buildPortablePackage(validSource, identity, {
+      filename: 'int-settings-package.ghost.md', signers: [{ keyId, privateKey: key.privateKey }],
     });
     const checked = await verifyPortablePackage(validPackage, options);
     assert.equal(checked.manifest.configs[0].value, value);
@@ -83,7 +83,7 @@ test('signed Int settings preserve exact bounds and reject malformed metadata be
     await assert.rejects(() => verifyPortablePackage(changed, options), error => {
       assert.ok(error instanceof PortablePackageError);
       assert.equal(error.code, message === null ? 'source-map-mismatch' : 'manifest-mismatch');
-      if (message === null) assert.equal(error.cause?.message, 'config streams do not match canonical source lowering');
+      if (message === null) assert.equal(error.cause?.message, 'Int configs do not match canonical source lowering');
       else assert.equal(error.message, `manifest.configs[0].${message}`);
       return true;
     });
