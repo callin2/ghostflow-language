@@ -254,20 +254,20 @@ control DateTimeSetting {
 
 test('signed portable package admits time config metadata and rejects a re-signed wrong step type', async () => {
   const source = `# Date setting\n\n\`\`\`ghost\ncontrol PackagedDate {\n  config day: Date = date\`2026-09-22\` { min = date\`2026-09-01\`; max = date\`2026-09-30\`; step = 1; access = operator; }\n}\n\`\`\`\n`;
-  const compilation = await compileSource(source, { filename: 'packaged-date.ghost.md' });
+  const submitted = `<!-- ghostflow:gfb30 -->\n${source}`;
   const key = await packageKey();
   const identity = {
-    compilerRevision: 'datetime-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1', runtimeAbi: 'GhostFlow/context-scan-abi-v5',
+    compilerRevision: 'datetime-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1', runtimeAbi: 'GhostFlow/unified-scan-v1',
     requiredCapabilities: [], bindingRevision: 'datetime-test-binding',
   };
-  const packageValue = await buildPortablePackage(compilation, identity, {
+  const packageValue = await buildPortablePackage(submitted, identity, {
+    filename: 'packaged-date.ghost.md',
     signers: [{ keyId: key.keyId, privateKey: key.privateKey }],
-    verifyCompilation: (text, options) => compileSource(text, options),
   });
   const options = {
     trustedKeys: [{ keyId: key.keyId, publicKey: key.publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision, supportedRuntimeSemantics: [identity.runtimeSemantics],
-    supportedRuntimeAbis: [identity.runtimeAbi], supportedManifestFormats: ['GhostFlow/control-v10'],
+    supportedRuntimeAbis: [identity.runtimeAbi], supportedManifestFormats: ['GhostFlow/control-v30'],
     availableCapabilities: [], expectedBindingRevision: identity.bindingRevision, verifyBytecode: async () => true,
   };
   const verified = await verifyPortablePackage(packageValue, options);
