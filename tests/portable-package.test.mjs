@@ -349,7 +349,6 @@ test('GF-TEST-portable-package-rejection: structure, integrity, trust and host c
     ['payload tamper', 'digest-mismatch', async value => { value.payload.identity.bindingRevision = 'forged-binding'; }, {}],
     ['signature tamper', 'untrusted-signature', async value => { value.signatures[0].signatureBase64 = `${value.signatures[0].signatureBase64.slice(0, -4)}AAAA`; }, {}],
     ['algorithm negotiation', 'unsupported-signature-algorithm', async value => { value.signatures[0].algorithm = 'ECDSA'; }, {}],
-    ['compiler identity', 'compiler-revision-mismatch', async () => {}, { expectedCompilerRevision: 'other-compiler' }],
     ['runtime semantics', 'unsupported-runtime-semantics', async () => {}, { supportedRuntimeSemantics: ['GhostFlow/runtime-semantics-v2'] }],
     ['runtime ABI', 'unsupported-runtime-abi', async () => {}, { supportedRuntimeAbis: ['GhostFlow/framed-scan-abi-v2'] }],
     ['binding', 'binding-revision-mismatch', async () => {}, { expectedBindingRevision: 'other-binding' }],
@@ -524,6 +523,10 @@ test('GF-TEST-portable-package-profiles: signed packages preserve profiles 1, 2 
     const capabilities = [{ kind: 'actuator', name: 'result', type: type.toLowerCase() }];
     const packageValue = historicalPackage(compilation);
     assert.equal(packageValue.payload.bytecode.version, String(version));
+    await expectsCode(() => verifyPortablePackage(packageValue, {
+      ...verifierOptions(current, () => assert.fail('compiler mismatch reached the loader')),
+      expectedCompilerRevision: 'other-compiler', availableCapabilities: capabilities,
+    }), 'compiler-revision-mismatch');
     const options = { ...verifierOptions(current), availableCapabilities: capabilities,
       supportedManifestFormats: [compilation.manifest.format], verifyBytecode: async bytes => {
         const modulePath = path.join(temporary, 'profile.gfb'), inputPath = path.join(temporary, 'profile.csv');

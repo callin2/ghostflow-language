@@ -91,9 +91,9 @@ test('signed unified package admits a different compiler build but requires the 
     { kind: 'actuator', name: 'lamp', type: 'bool' },
     ...manifest.sensors.map(({ name }) => ({ kind: 'sensor', name, type: 'bool' })),
   ];
-  const pkg = await buildPortablePackage(artifact, { compilerRevision: 'producer', runtimeAbi, runtimeSemantics,
-    requiredCapabilities, bindingRevision: 'virtual' }, { signers: [{ keyId: 'test', privateKey }],
-    verifyCompilation: compileSource, onDiagnostic() {} });
+  const pkg = await buildPortablePackage(text, { compilerRevision: 'producer', runtimeAbi, runtimeSemantics,
+    requiredCapabilities, bindingRevision: 'virtual' }, { filename, signers: [{ keyId: 'test', privateKey }],
+    onDiagnostic() {} });
   const vm = await GhostFlowRuntime.instantiate(wasm);
   t.after(() => vm.dispose());
   const options = { trustedKeys: [{ keyId: 'test', publicKey }], revokedKeyIds: [],

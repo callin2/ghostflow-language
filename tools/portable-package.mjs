@@ -872,7 +872,9 @@ export async function verifyPortablePackage(packageValue, options = {}) {
     options.trustedKeys,
     options.revokedKeyIds,
   );
-  if (identity.compilerRevision !== expectedString(options.expectedCompilerRevision, 'expectedCompilerRevision')) {
+  // For authenticated GFB30 the producing revision records provenance; the execution profile is checked below.
+  if ((packageValue.payload.manifest.format !== 'GhostFlow/control-v30' || !acceptedKeyIds.length)
+    && identity.compilerRevision !== expectedString(options.expectedCompilerRevision, 'expectedCompilerRevision')) {
     fail('compiler-revision-mismatch', 'package compiler revision does not match the selected compiler release');
   }
   if (!supportedSet(options.supportedRuntimeSemantics, 'supportedRuntimeSemantics').has(identity.runtimeSemantics)) {
