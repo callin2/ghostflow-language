@@ -669,9 +669,9 @@ function validateSigningKey(key, type, path) {
 }
 
 /** Compile the submitted source once and package only that compilation. */
-export async function buildPortablePackage(source, identityValue, { filename, signers, onDiagnostic } = {}) {
+export async function buildPortablePackage(source, identityValue, { filename, sourceClosure, signers, onDiagnostic } = {}) {
   if (typeof source !== 'string') fail('invalid-source', 'expected GhostFlow source text');
-  const compilation = await compileSubmittedSource(source, {filename});
+  const compilation = await compileSubmittedSource(source, { filename, sourceClosure });
   if (onDiagnostic !== undefined && typeof onDiagnostic !== 'function') {
     fail('invalid-diagnostic-handler', 'onDiagnostic must be a function');
   }

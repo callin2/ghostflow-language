@@ -219,15 +219,16 @@ test('canonical artifact recovery rejects every forged composition intent field 
 });
 
 test('signed portable packages recompile composition intent and reject resigned provenance tampering', async () => {
-  const c = compile();
+  const source = `<!-- ghostflow:gfb30 -->\n${pair()}`;
+  const c = compile(source);
   const key = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']);
   const keyId = 'composition-test';
   const identity = { compilerRevision: 'composition-test-r1', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
-    runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'composition-bindings-r1',
+    runtimeAbi: 'GhostFlow/unified-scan-v1', bindingRevision: 'composition-bindings-r1',
     requiredCapabilities: c.manifest.outputs.map(o => ({ kind: 'actuator', name: o.name, type: 'bool' })),
   };
-  const packageValue = await buildPortablePackage(c, identity, {
-    signers: [{ keyId, privateKey: key.privateKey }], verifyCompilation: () => compile(), onDiagnostic() {},
+  const packageValue = await buildPortablePackage(source, identity, {
+    filename, sourceClosure: [child], signers: [{ keyId, privateKey: key.privateKey }], onDiagnostic() {},
   });
   const options = { trustedKeys: [{ keyId, publicKey: key.publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision, supportedRuntimeSemantics: [identity.runtimeSemantics],
