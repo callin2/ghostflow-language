@@ -222,12 +222,12 @@ test('artifact map persists the detached record and rejects tampering', async t 
   }
 });
 
-test('portable package builder explicitly rejects evidence it cannot carry', async () => {
+test('source-only package builder rejects a supplied compilation carrying external evidence', async () => {
   const { evidence } = await fixture();
   const compiled = await compileSource(source, { filename, intentEvidence: evidence });
   await assert.rejects(() => buildPortablePackage(compiled, {}), error => {
     assert.ok(error instanceof PortablePackageError);
-    assert.equal(error.code, 'unsupported-intent-evidence');
+    assert.equal(error.code, 'invalid-source');
     return true;
   });
 });

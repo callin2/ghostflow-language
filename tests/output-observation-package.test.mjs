@@ -1,24 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canonicalJson } from '../tools/canonical-json.mjs';
-import { compileSource } from '../tools/compile-source.mjs';
-import { buildPortablePackage, verifyPortablePackage } from '../tools/portable-package.mjs';
+import { readFileSync } from 'node:fs';
+import { verifyPortablePackage } from '../tools/portable-package.mjs';
 
 const encoder = new TextEncoder();
 const digest = async bytes => Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
-const source = '# Observe\n\n```ghost\ncontrol Observe { output pump: Bool; output alarm: Bool; pump <- true; alarm <- output_status(pump) == OutputPending; }\n```\n';
-const compilation = await compileSource(source, { filename: 'observe.ghost.md' });
-const key = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+const privateKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex').toString('base64url'), d: Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60','hex').toString('base64url') }, 'Ed25519', false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('raw', Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex'), 'Ed25519', false, ['verify']);
+const key = { publicKey, privateKey };
 const identity = {
   compilerRevision: 'observation-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
   runtimeAbi: 'GhostFlow/framed-scan-abi-v1', bindingRevision: 'test-binding',
   requiredCapabilities: ['alarm', 'pump'].map(name => ({ kind: 'actuator', name, type: 'bool' })),
 };
-const packageValue = await buildPortablePackage(compilation, identity, {
-  signers: [{ keyId: 'test', privateKey: key.privateKey }],
-  verifyCompilation: (text, { filename }) => compileSource(text, { filename }),
-  onDiagnostic: () => {},
-});
+const packageValue = JSON.parse(readFileSync(new URL('./fixtures/history/output-observation-v22.json', import.meta.url), 'utf8'));
 function options(verifyBytecode = () => true) {
   return {
     trustedKeys: [{ keyId: 'test', publicKey: key.publicKey }],
