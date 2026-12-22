@@ -1,3 +1,4 @@
+import { historicalTransport } from './fixtures/history/read-transport.mjs';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { compileSource } from '../tools/toolchain.mjs';
@@ -98,6 +99,5 @@ export async function fixtures() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const raw = Buffer.from(await crypto.subtle.exportKey('raw', publicKey));
-  process.stdout.write(JSON.stringify({ publicKey: [...raw], cases: Object.entries(await fixtures()).map(([name, p]) => [name, serializePortablePackage(p)]) }));
+  process.stdout.write(historicalTransport('live-range-package-fixture-10de6332.gz.b64', process.argv[2] ?? 'valid'));
 }
