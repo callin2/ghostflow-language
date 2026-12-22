@@ -3,7 +3,7 @@ import { canonicalUnitFor, isQuantityType } from './quantities.mjs';
 import { isTimeType, validateTimeValue } from './time-literals.mjs';
 import { isInt32, intSettingsIssue } from './int-settings.mjs';
 import { compileControl } from './control.mjs';
-import { compileSourceSync } from './compile-source.mjs';
+import { compileSourceSync, compileSubmittedSource } from './compile-source.mjs';
 import { extractLiterate } from './literate.mjs';
 import { equalBytes } from './sha256.mjs';
 import { remapSourceTrace, sourceMapRequiresTraceMetadata, verifySourceTraceMetadata } from './source-trace.mjs';
@@ -668,8 +668,10 @@ function validateSigningKey(key, type, path) {
   return key;
 }
 
-/** Build a deterministic signed package; replay warnings go to onDiagnostic or console.warn. */
-export async function buildPortablePackage(compilation, identityValue, { signers, verifyCompilation, onDiagnostic } = {}) {
+/** Compile the submitted source once and package only that compilation. */
+export async function buildPortablePackage(source, identityValue, { filename, signers, onDiagnostic } = {}) {
+  if (typeof source !== 'string') fail('invalid-source', 'expected GhostFlow source text');
+  const compilation = await compileSubmittedSource(source, {filename});
   if (onDiagnostic !== undefined && typeof onDiagnostic !== 'function') {
     fail('invalid-diagnostic-handler', 'onDiagnostic must be a function');
   }
@@ -704,41 +706,11 @@ export async function buildPortablePackage(compilation, identityValue, { signers
     if (bytes.byteLength > MAX_ARTIFACT_BYTES) fail('artifact-too-large', `${name} exceeds 1 MiB`);
   }
 
-  const identity = normalizeIdentity(identityValue);
+  const identity = normalizeIdentity(typeof identityValue === 'function'
+    ? identityValue(structuredClone(compilation.manifest)) : identityValue);
   validateOutputObservationPackageProfile(compilation.manifest, profileVersion, identity.runtimeAbi);
   validateConfigStreamPackageProfile(compilation.manifest, profileVersion, identity);
-  if (typeof verifyCompilation !== 'function') {
-    fail('compiler-replay-required', 'portable package signing requires a fresh compileSource replay');
-  }
-  let replay;
-  try {
-    replay = await verifyCompilation(document.text, {
-      filename: document.filename,
-      compilerRevision: identity.compilerRevision,
-    });
-  } catch (error) {
-    fail('compiler-replay-failed', 'fresh compiler replay failed', error);
-  }
-  if (lifecycle && canonicalJson(replay.manifest.lifecycle ?? null) !== canonicalJson(compilation.manifest.lifecycle)) {
-    fail('manifest-mismatch', 'lifecycle manifest does not match compiler replay');
-  }
-  let replayBytes;
-  let replayManifestBytes;
-  let replayMapBytes;
-  try {
-    replayBytes = bytesValue(replay?.bytes, 'compiler replay bytes');
-    replayManifestBytes = canonicalBytes(replay?.manifest, 'compiler replay manifest');
-    replayMapBytes = canonicalBytes(sourceMapEnvelope(replay), 'compiler replay sourceMap');
-  } catch (error) {
-    if (error instanceof PortablePackageError) throw error;
-    fail('compiler-replay-invalid', 'fresh compiler replay returned an invalid result', error);
-  }
-  if (!bytesEqual(replayBytes, gfbBytes)
-      || !bytesEqual(replayManifestBytes, manifestBytes)
-      || !bytesEqual(replayMapBytes, sourceMapBytes)) {
-    fail('compilation-mismatch', 'source, GFB1, manifest and source map do not belong to one deterministic compilation');
-  }
-  reportWarnings(replay.warnings, onDiagnostic);
+  reportWarnings(compilation.warnings, onDiagnostic);
   const payload = {
     format: PAYLOAD_FORMAT,
     source: {
@@ -900,10 +872,7 @@ export async function verifyPortablePackage(packageValue, options = {}) {
     options.trustedKeys,
     options.revokedKeyIds,
   );
-  // Authenticated unified artifacts carry their execution requirements. Older
-  // profiles still need the release-specific interpreter selected by the host.
-  if (packageValue.payload.manifest.format !== 'GhostFlow/control-v30'
-      && identity.compilerRevision !== expectedString(options.expectedCompilerRevision, 'expectedCompilerRevision')) {
+  if (identity.compilerRevision !== expectedString(options.expectedCompilerRevision, 'expectedCompilerRevision')) {
     fail('compiler-revision-mismatch', 'package compiler revision does not match the selected compiler release');
   }
   if (!supportedSet(options.supportedRuntimeSemantics, 'supportedRuntimeSemantics').has(identity.runtimeSemantics)) {

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 import { canonicalJson } from '../tools/canonical-json.mjs';
 import {
   buildPortablePackage,
@@ -79,15 +80,30 @@ const nextKeyPromise = testKey(
 );
 
 async function fixture({ prefix = '' } = {}) {
-  const source = prefix + fs.readFileSync(path.join(root, 'examples/tutorial/01-latch.ghost.md'), 'utf8');
+  const source = prefix + '<!-- ghostflow:gfb30 -->\n' + fs.readFileSync(path.join(root, 'examples/tutorial/01-latch.ghost.md'), 'utf8');
   const compilation = await compileSource(source, { filename: '01-latch.ghost.md' });
   const current = await currentKeyPromise;
-  const packageValue = await buildPortablePackage(compilation, identity, {
+  const packageValue = await buildPortablePackage(source, {...identity, runtimeAbi:'GhostFlow/unified-scan-v1'}, {
     signers: [{ keyId: current.keyId, privateKey: current.privateKey }],
-    verifyCompilation: (text, { filename }) => compileSource(text, { filename }),
+    filename: '01-latch.ghost.md',
   });
   return { compilation, current, packageValue };
 }
+
+test('GFB30 source-only issuance preserves the submitted lamp and rejects compiled input', async () => {
+  const source = '<!-- ghostflow:gfb30 -->\n```ghost\ncontrol Lamp { input DI1: Bool; output RO1: Bool; RO1 <- DI1 |> recover(false); }\n```\n';
+  const filename = 'lamp.ghost.md';
+  const key = await currentKeyPromise;
+  const options = {filename, signers:[{keyId:key.keyId, privateKey:key.privateKey}], onDiagnostic() {}};
+  const target = {...identity, runtimeAbi:'GhostFlow/unified-scan-v1', requiredCapabilities:[]};
+  const compiled = await compileSource(source, {filename});
+  const saved = JSON.parse(serializePortablePackage(await buildPortablePackage(source, target, options)));
+  assert.equal(Buffer.from(saved.payload.source.contentBase64, 'base64').toString('utf8'), source);
+  assert.deepEqual(Buffer.from(saved.payload.bytecode.contentBase64, 'base64'), Buffer.from(compiled.bytes));
+  assert.equal(await crypto.subtle.verify('Ed25519', key.publicKey,
+    Buffer.from(saved.signatures[0].signatureBase64, 'base64'), encoder.encode(canonicalJson(saved.payload))), true);
+  await assert.rejects(buildPortablePackage(compiled, target, options), {code:'invalid-source'});
+});
 
 test('a signed package reopens a canonical UTF-8 source with its leading BOM intact', async () => {
   const { compilation, current, packageValue } = await fixture({ prefix: '\ufeff' });
@@ -104,8 +120,8 @@ function verifierOptions(current, verifyBytecode = async () => true) {
     revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision,
     supportedRuntimeSemantics: [identity.runtimeSemantics],
-    supportedRuntimeAbis: [identity.runtimeAbi],
-    supportedManifestFormats: ['GhostFlow/control-v1'],
+    supportedRuntimeAbis: [identity.runtimeAbi, 'GhostFlow/unified-scan-v1'],
+    supportedManifestFormats: ['GhostFlow/control-v1', 'GhostFlow/control-v30'],
     availableCapabilities: identity.requiredCapabilities,
     expectedBindingRevision: identity.bindingRevision,
     verifyBytecode,
@@ -121,6 +137,14 @@ function buildOptions(signers) {
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+function historicalPackage(compilation) {
+  const bytes = fs.readFileSync(path.join(root, 'tests/fixtures/history/portable-10de6332.json.gz.b64'), 'utf8');
+  const pkg = JSON.parse(gunzipSync(Buffer.from(bytes, 'base64')))[compilation.sourceDocument.filename];
+  assert.equal(pkg.payload.source.sha256, compilation.sourceDocument.sha256);
+  assert.deepEqual(Buffer.from(pkg.payload.bytecode.contentBase64, 'base64'), Buffer.from(compilation.bytes));
+  return pkg;
 }
 
 async function digestHex(bytes) {
@@ -146,9 +170,9 @@ async function expectsCode(action, code) {
 
 test('GF-TEST-portable-package: deterministic package preserves exact literate, GFB, manifest and source-map identities', async () => {
   const { compilation, current, packageValue } = await fixture();
-  const again = await buildPortablePackage(compilation, identity, {
+  const again = await buildPortablePackage(compilation.sourceDocument.text, {...identity, runtimeAbi:'GhostFlow/unified-scan-v1'}, {
     signers: [{ keyId: current.keyId, privateKey: current.privateKey }],
-    verifyCompilation: (text, { filename }) => compileSource(text, { filename }),
+    filename: compilation.sourceDocument.filename,
   });
   assert.equal(serializePortablePackage(packageValue), serializePortablePackage(again));
 
@@ -169,29 +193,29 @@ test('GF-TEST-portable-package: deterministic package preserves exact literate, 
   assert.equal(verified.bytecode.copy()[0], 0x47, 'each bytecode copy is detached from verified state');
 });
 
-test('package creation reports fresh replay intent warnings without changing the signed envelope', async () => {
-  const source = '```ghost\ncontrol Unlinked { output pump: Bool; pump <- true; }\n```\n';
+test('source-only package creation reports compiler warnings without changing the signed envelope', async () => {
+  const source = '<!-- ghostflow:gfb30 -->\n```ghost\ncontrol Unlinked { output pump: Bool; pump <- true; }\n```\n';
   const compilation = await compileSource(source, { filename: 'unlinked.ghost.md' });
-  const replay = await compileSource(source, { filename: 'unlinked.ghost.md' });
   const current = await currentKeyPromise;
+  const target = {...identity, runtimeAbi:'GhostFlow/unified-scan-v1'};
   const options = {
+    filename: 'unlinked.ghost.md',
     signers: [{ keyId: current.keyId, privateKey: current.privateKey }],
-    verifyCompilation: () => replay,
   };
   const reported = [];
-  const packageValue = await buildPortablePackage({ ...compilation, warnings: [] }, identity, {
+  const packageValue = await buildPortablePackage(source, target, {
     ...options, onDiagnostic: diagnostic => reported.push(diagnostic),
   });
-  assert.deepEqual(reported, replay.warnings);
+  assert.deepEqual(reported, compilation.warnings);
   assert.ok(reported.some(item => item.code === 'GF_INTENT_LINK_MISSING'));
   const messages = [];
   const originalWarn = console.warn;
   let defaultPackage;
   try {
     console.warn = message => messages.push(message);
-    defaultPackage = await buildPortablePackage(compilation, identity, options);
+    defaultPackage = await buildPortablePackage(source, target, options);
   } finally { console.warn = originalWarn; }
-  assert.ok(messages.some(message => /unlinked\.ghost\.md:2:\d+: warning GF_INTENT_LINK_MISSING:/.test(message)));
+  assert.ok(messages.some(message => /unlinked\.ghost\.md:3:\d+: warning GF_INTENT_LINK_MISSING:/.test(message)));
   assert.ok(messages.some(message => /ghostflow:anchor id=/.test(message) && /ghostflow:link id=/.test(message)));
   assert.equal(serializePortablePackage(packageValue), serializePortablePackage(defaultPackage));
   assert.deepEqual(Object.keys(packageValue).sort(), ['format', 'payload', 'payloadSha256', 'signatures']);
@@ -201,7 +225,7 @@ test('package creation reports fresh replay intent warnings without changing the
 });
 
 test('GF-TEST-portable-package-intent-map: a re-signed replacement source map still fails strict intent provenance recovery', async () => {
-  const source = `<!-- ghostflow:anchor id=GF-INT-PUMP-001 kind=intent status=confirmed origin=user -->
+  const source = `<!-- ghostflow:gfb30 -->\n<!-- ghostflow:anchor id=GF-INT-PUMP-001 kind=intent status=confirmed origin=user -->
 펌프를 켜 주세요.
 
 \`\`\`ghost
@@ -215,7 +239,7 @@ control IntentPackage {
 `;
   const compilation = await compileSource(source, { filename: 'intent-package.ghost.md' });
   const current = await currentKeyPromise;
-  const packageValue = await buildPortablePackage(compilation, identity, buildOptions([
+  const packageValue = await buildPortablePackage(source, {...identity,runtimeAbi:'GhostFlow/unified-scan-v1'}, buildOptions([
     { keyId: current.keyId, privateKey: current.privateKey },
   ]));
   const candidate = clone(packageValue);
@@ -251,10 +275,10 @@ test('GF-TEST-portable-package-derivations: signed records cannot lose origins o
 });
 
 test('GF-TEST-portable-package-constraint-proof: checked eliminated origins survive signing and re-signed tampering fails', async () => {
-  const source = '```ghost\ncontrol ProofPackage { input start, stop: Bool; output pump, valve: Bool; pump <- start |> recover(false); valve <- stop |> recover(false); require pump => valve; require pump => valve; }\n```';
+  const source = '<!-- ghostflow:gfb30 -->\n```ghost\ncontrol ProofPackage { input start, stop: Bool; output pump, valve: Bool; pump <- start |> recover(false); valve <- stop |> recover(false); require pump => valve; require pump => valve; }\n```';
   const compilation = await compileSource(source, { filename: 'proof-package.ghost.md' });
   const current = await currentKeyPromise;
-  const packageValue = await buildPortablePackage(compilation, identity, buildOptions([{ keyId: current.keyId, privateKey: current.privateKey }]));
+  const packageValue = await buildPortablePackage(source, {...identity,runtimeAbi:'GhostFlow/unified-scan-v1'}, buildOptions([{ keyId: current.keyId, privateKey: current.privateKey }]));
   const verified = await verifyPortablePackage(packageValue, verifierOptions(current));
   assert.equal(compilation.traceMetadata.format, 'GhostFlow/source-trace-v2');
   assert.ok(verified);
@@ -279,7 +303,9 @@ test('GF-TEST-portable-package-constraint-proof: checked eliminated origins surv
 test('GF-TEST-portable-package-trust: key rotation accepts a new active signer and rejects a solely revoked signer', async () => {
   const { compilation, current } = await fixture();
   const next = await nextKeyPromise;
-  const rotated = await buildPortablePackage(compilation, identity, buildOptions([
+  const source = compilation.sourceDocument.text;
+  const target = {...identity, runtimeAbi:'GhostFlow/unified-scan-v1'};
+  const rotated = await buildPortablePackage(source, target, buildOptions([
       { keyId: current.keyId, privateKey: current.privateKey },
       { keyId: next.keyId, privateKey: next.privateKey },
   ]));
@@ -294,25 +320,25 @@ test('GF-TEST-portable-package-trust: key rotation accepts a new active signer a
   const verified = await verifyPortablePackage(rotated, options);
   assert.deepEqual(verified.acceptedKeyIds, [next.keyId]);
 
-  const oldOnly = await buildPortablePackage(compilation, identity, buildOptions([
+  const oldOnly = await buildPortablePackage(source, target, buildOptions([
     { keyId: current.keyId, privateKey: current.privateKey },
   ]));
   await expectsCode(() => verifyPortablePackage(oldOnly, { ...options, trustedKeys: options.trustedKeys }), 'signing-key-revoked');
   await expectsCode(() => verifyPortablePackage(oldOnly, { ...verifierOptions(current), revokedKeyIds: undefined }), 'invalid-trust-store');
 });
 
-test('GF-TEST-portable-package-build: signing requires a deterministic compiler replay of the same source and artifacts', async () => {
+test('GF-TEST-portable-package-build: issuance rejects external compilation and mixed source artifacts', async () => {
   const { compilation, current } = await fixture();
   await expectsCode(() => buildPortablePackage(compilation, identity, {
     signers: [{ keyId: current.keyId, privateKey: current.privateKey }],
-  }), 'compiler-replay-required');
+  }), 'invalid-source');
 
   const otherSource = fs.readFileSync(path.join(root, 'examples/scheduled-watering.ghost.md'), 'utf8');
   const other = await compileSource(otherSource, { filename: 'scheduled-watering.ghost.md' });
   const mixed = { ...compilation, sourceDocument: other.sourceDocument };
   await expectsCode(() => buildPortablePackage(mixed, identity, buildOptions([
     { keyId: current.keyId, privateKey: current.privateKey },
-  ])), 'compilation-mismatch');
+  ])), 'invalid-source');
 });
 
 test('GF-TEST-portable-package-rejection: structure, integrity, trust and host compatibility fail closed before GFB loading', async () => {
@@ -422,7 +448,7 @@ test('GF-TEST-portable-package-loader-context: target verifier cannot mutate sig
 });
 
 test('GF-TEST-portable-package-manifest-capabilities: input and required sensor omissions fail closed', async () => {
-  const source = `# Required moisture sensor\n\n\`\`\`ghost\ncontrol SensorPump {\n  input enabled: Bool;\n  input moisture: Percent;\n  output pump: Bool;\n  let dry = case moisture { ok(value) => value < 30%; fault(_) => false; };\n  pump <- (enabled |> recover(false)) && dry;\n}\n\`\`\`\n`;
+  const source = `<!-- ghostflow:gfb30 -->\n# Required moisture sensor\n\n\`\`\`ghost\ncontrol SensorPump {\n  input enabled: Bool;\n  input moisture: Percent;\n  output pump: Bool;\n  let dry = case moisture { ok(value) => value < 30%; fault(_) => false; };\n  pump <- (enabled |> recover(false)) && dry;\n}\n\`\`\`\n`;
   const compilation = await compileSource(source, { filename: 'sensor-pump.ghost.md' });
   const current = await currentKeyPromise;
   const incompleteIdentity = {
@@ -430,7 +456,7 @@ test('GF-TEST-portable-package-manifest-capabilities: input and required sensor 
     requiredCapabilities: [{ kind: 'actuator', name: 'pump', type: 'bool' }],
     bindingRevision: 'virtual-sensor-pump-v1',
   };
-  const packageValue = await buildPortablePackage(compilation, incompleteIdentity, buildOptions([
+  const packageValue = await buildPortablePackage(source, {...incompleteIdentity,runtimeAbi:'GhostFlow/unified-scan-v1'}, buildOptions([
     { keyId: current.keyId, privateKey: current.privateKey },
   ]));
   await expectsCode(() => verifyPortablePackage(packageValue, {
@@ -496,8 +522,7 @@ test('GF-TEST-portable-package-profiles: signed packages preserve profiles 1, 2 
   for (const [version, type, expression] of [[1, 'Number', 'value'], [2, 'Int', 'value'], [3, 'Int', 'if guard then value else 0']]) {
     const compilation = await compileSource(`# Codec profile ${version}: authored healthy constants, no acquisition ports\n\n\`\`\`ghost\ncontrol Profile${version} { let guard = true; let value = ${type === 'Number' ? '7.0' : '7'}; output result: ${type}; result <- ${expression}; }\n\`\`\`\n`, { filename: `codec-profile-${version}-input-v1.ghost.md` });
     const capabilities = [{ kind: 'actuator', name: 'result', type: type.toLowerCase() }];
-    const packageValue = await buildPortablePackage(compilation, { ...identity, requiredCapabilities: capabilities },
-      buildOptions([{ keyId: current.keyId, privateKey: current.privateKey }]));
+    const packageValue = historicalPackage(compilation);
     assert.equal(packageValue.payload.bytecode.version, String(version));
     const options = { ...verifierOptions(current), availableCapabilities: capabilities,
       supportedManifestFormats: [compilation.manifest.format], verifyBytecode: async bytes => {
@@ -522,9 +547,10 @@ test('GF-TEST-portable-package-profiles: signed packages preserve profiles 1, 2 
   }
 });
 
-test('GF-TEST-portable-package-restart-lifecycle: real source trace remains bound to the GFB22 wrapper', async () => {
+test('GF-TEST-portable-package-restart-lifecycle: real source trace remains bound to the GFB30 restart program', async () => {
   const current = await currentKeyPromise;
-  const source = `# Restart lifecycle package
+  const source = `<!-- ghostflow:gfb30 -->
+# Restart lifecycle package
 
 \`\`\`ghost
 control RestartPackage {
@@ -547,8 +573,8 @@ control RestartPackage {
     { kind: 'sensor', name: 'stop', type: 'bool' },
   ];
   assert.equal(compilation.traceMetadata.moduleFingerprint, moduleFingerprint(compilation.bytes));
-  const packageValue = await buildPortablePackage(compilation, { ...identity, requiredCapabilities: capabilities },
-    buildOptions([{ keyId: current.keyId, privateKey: current.privateKey }]));
+  const packageValue = await buildPortablePackage(source, { ...identity, runtimeAbi:'GhostFlow/unified-scan-v1', requiredCapabilities: capabilities },
+    {filename:'restart-package.ghost.md', signers:[{ keyId: current.keyId, privateKey: current.privateKey }]});
   const verified = await verifyPortablePackage(packageValue, {
     ...verifierOptions(current), supportedManifestFormats: [compilation.manifest.format],
     availableCapabilities: capabilities,
@@ -558,15 +584,15 @@ control RestartPackage {
 
 test('GF-TEST-portable-package-quantities: signed quantity ports map to number and preserve canonical units', async () => {
   const current = await currentKeyPromise;
-  const compilation = await compileSource(`# Quantity package\n\n\`\`\`ghost\ncontrol QuantityPackage { input target: Temperature; output echoed: Temperature; echoed <- target |> recover(0K); }\n\`\`\`\n`, { filename: 'quantity-package.ghost.md' });
+  const source = `<!-- ghostflow:gfb30 -->\n# Quantity package\n\n\`\`\`ghost\ncontrol QuantityPackage { input target: Temperature; output echoed: Temperature; echoed <- target |> recover(0K); }\n\`\`\`\n`;
   const capabilities = [
     { kind: 'actuator', name: 'echoed', type: 'number' },
     { kind: 'sensor', name: 'target', type: 'number' },
   ];
   const packageValue = await buildPortablePackage(
-    compilation,
-    { ...identity, requiredCapabilities: capabilities },
-    buildOptions([{ keyId: current.keyId, privateKey: current.privateKey }]),
+    source,
+    { ...identity, runtimeAbi:'GhostFlow/unified-scan-v1', requiredCapabilities: capabilities },
+    {filename:'quantity-package.ghost.md', signers:[{ keyId: current.keyId, privateKey: current.privateKey }]},
   );
   const options = {
     ...verifierOptions(current),
@@ -612,7 +638,7 @@ test('GF-TEST-portable-package-adapt: canonical Bool strategy package retains op
  const source='# Explicit feedback\n```ghost\ncontrol Feedback { input door?: Bool; output pump: Bool; adapt policy { strategy WithDoor priority 100 match (door: sensor) where door.type == Bool { pump <- case door { ok(value) => value; fault(_) => false; }; } strategy Baseline priority 0 match always { pump <- false; } } }\n```';
  await assert.rejects(compileSource(source.replace('strategy WithDoor','strategy control'),{filename:'feedback.ghost.md'}),/strategy name control is reserved/);
  const compilation=await compileSource(source,{filename:'feedback.ghost.md'});const required=[{kind:'actuator',name:'pump',type:'bool'}];
- const packaged=await buildPortablePackage(compilation,{...identity,requiredCapabilities:required},buildOptions([{keyId:current.keyId,privateKey:current.privateKey}]));
+ const packaged=historicalPackage(compilation);
  const options={...verifierOptions(current),supportedManifestFormats:[compilation.manifest.format],availableCapabilities:required};
  const verified=await verifyPortablePackage(packaged,options);assert.equal(verified.manifest.sensors[0].optional,true);assert.equal(verified.manifest.strategies.length,2);assert.equal(verified.manifest.strategies[0].where,true);
  const verifiedWithOptional=await verifyPortablePackage(packaged,{...options,availableCapabilities:[...required,{kind:'sensor',name:'door',type:'bool'}]});
@@ -629,9 +655,10 @@ test('GF-TEST-portable-package-adapt: canonical Bool strategy package retains op
 
 test('signed Solar v15 rejects re-signed descriptor and predicate changes before loading', async () => {
   const key = await currentKeyPromise;
-  const fixture = scenario => JSON.parse(execFileSync(process.execPath, [
-    path.join(root, 'tests/native-portable-package-fixture.mjs'), scenario,
-  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  // GFB15 is read-only: these exact signed scenarios were issued by Language 10de6332.
+  const encoded = fs.readFileSync(path.join(root, 'tests/fixtures/history/solar-v15-packages.json.gz.b64'), 'utf8');
+  const historical = JSON.parse(gunzipSync(Buffer.from(encoded, 'base64')));
+  const fixture = scenario => historical[scenario];
   let called = false;
   const options = {
     ...verifierOptions(key, async () => { called = true; return true; }),
@@ -670,10 +697,7 @@ test('signed calendar Result preserves the Seoul date and rejects rewritten bind
   const compilation = await compileSource(source, { filename: 'calendar.ghost.md', hardwareProfiles });
   const contextIdentity = { ...identity, runtimeAbi: 'GhostFlow/context-scan-abi-v5',
     requiredCapabilities: [{ kind: 'actuator', name: 'permitted', type: 'bool' }] };
-  const packaged = await buildPortablePackage(compilation, contextIdentity, {
-    signers: [{ keyId: current.keyId, privateKey: current.privateKey }],
-    verifyCompilation: (text, { filename }) => compileSource(text, { filename, hardwareProfiles }),
-  });
+  const packaged = historicalPackage(compilation);
   const snapshot = createKoreanHolidayCalendar({ calendarId: 'holidays', nowMs: Date.parse('2026-11-11T00:00:00Z') }).snapshot;
   const options = { ...verifierOptions(current), supportedRuntimeAbis: [contextIdentity.runtimeAbi],
     supportedManifestFormats: [compilation.manifest.format], availableCapabilities: contextIdentity.requiredCapabilities };
@@ -733,10 +757,12 @@ test('#96 signed GFB29 requires an owner ABI and rejects replaced policy metadat
   const requiredCapabilities = [{ kind: 'actuator', name: 'pump', type: 'bool' }];
   const ownerAbi = 'GhostFlow/rolling-output-owner-abi-v1';
   const packageIdentity = { ...identity, runtimeAbi: ownerAbi, requiredCapabilities };
-  const signerOptions = buildOptions([{ keyId: current.keyId, privateKey: current.privateKey }]);
-  await expectsCode(() => buildPortablePackage(artifact,
-    { ...packageIdentity, runtimeAbi: identity.runtimeAbi }, signerOptions), 'unsupported-runtime-abi');
-  const packaged = await buildPortablePackage(artifact, packageIdentity, signerOptions);
+  const packaged = historicalPackage(artifact);
+  const wrongAbi = clone(packaged);
+  wrongAbi.payload.identity.runtimeAbi = identity.runtimeAbi;
+  await resign(wrongAbi, current);
+  await expectsCode(() => verifyPortablePackage(wrongAbi, {...verifierOptions(current),
+    supportedManifestFormats:[artifact.manifest.format], availableCapabilities:requiredCapabilities}), 'unsupported-runtime-abi');
   const unsupported = { ...verifierOptions(current), supportedManifestFormats: ['GhostFlow/control-v29'],
     availableCapabilities: requiredCapabilities };
   await expectsCode(() => verifyPortablePackage(packaged, unsupported), 'unsupported-runtime-abi');
@@ -762,10 +788,7 @@ test('#96 signed GFB29 requires an owner ABI and rejects replaced policy metadat
   const definition = { kind: 'board', connections: {}, defaults: {}, channels };
   const hardwareProfiles = [{ ref, definition, sha256: await digestHex(encoder.encode(canonicalJson(definition))) }];
   const anchoredArtifact = await compileSource(anchored, { filename: 'conversation-control.ghost.md', hardwareProfiles });
-  const anchoredPackage = await buildPortablePackage(anchoredArtifact, packageIdentity, {
-    ...signerOptions,
-    verifyCompilation: (text, { filename }) => compileSource(text, { filename, hardwareProfiles }),
-  });
+  const anchoredPackage = historicalPackage(anchoredArtifact);
   await verifyPortablePackage(anchoredPackage, {
     ...target, hardwareProfiles,
     verifyBytecode: async (bytes, context) => {
