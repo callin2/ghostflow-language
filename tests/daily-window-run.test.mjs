@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { encode } from '@toon-format/toon';
-import { buildPortablePackage, verifyPortablePackage } from '../tools/portable-package.mjs';
+import { verifyPortablePackage } from '../tools/portable-package.mjs';
 import { runScenario } from '../tools/ghostsim.mjs';
 import { compileSource, writeArtifact } from '../tools/toolchain.mjs';
 import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
@@ -129,9 +129,6 @@ test('signed GFB28 selects the context ABI and passes source replay', async () =
     .replace('basis = pulse;', 'basis = window(10ms);')
     .replace('PROJECTION', 'open'), { filename: 'daily-package.ghost.md' });
   const keyId = 'daily-fixture';
-  const privateKey = await crypto.subtle.importKey('pkcs8', Buffer.from(
-    '302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60', 'hex'),
-    'Ed25519', false, ['sign']);
   const publicKey = await crypto.subtle.importKey('raw', Buffer.from(
     'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', 'hex'),
     'Ed25519', false, ['verify']);
@@ -143,9 +140,8 @@ test('signed GFB28 selects the context ABI and passes source replay', async () =
       ...artifact.manifest.sensors.map(({ name }) => ({ kind: 'sensor', name, type: 'bool' })),
     ],
   };
-  const candidate = await buildPortablePackage(artifact, identity, {
-    signers: [{ keyId, privateKey }], verifyCompilation: compileSource,
-  });
+  const candidate = JSON.parse(fs.readFileSync(new URL('./fixtures/history/daily-window-v28.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Buffer.from(candidate.payload.bytecode.contentBase64, 'base64'), Buffer.from(artifact.bytes));
   assert.equal(candidate.payload.bytecode.version, '28');
   const verified = await verifyPortablePackage(candidate, {
     trustedKeys: [{ keyId, publicKey }], revokedKeyIds: [],
