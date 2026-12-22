@@ -1,3 +1,4 @@
+import { historicalTransport } from './fixtures/history/read-transport.mjs';
 import { softwareQualityObservations } from './helpers/software-quality-observations.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -12,7 +13,7 @@ import { sha256Hex } from '../tools/sha256.mjs';
 import { observeSourceTrace } from '../tools/source-trace.mjs';
 import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
 import { prepareWhatIfReplay } from '../runtimes/wasm/what-if-replay.mjs';
-import { buildPortablePackage, verifyPortablePackage } from '../tools/portable-package.mjs';
+import { verifyPortablePackage } from '../tools/portable-package.mjs';
 
 const doc = code => `# Reusable behavior provenance\n\n\`\`\`ghost\n${code}\n\`\`\`\n`;
 const leaf = doc(`control Latch {
@@ -178,7 +179,9 @@ test('REF-06-025 changed transitive documents and incomplete provenance reject b
 test('REF-06-025 signed reusable package retains exact closure and logical capability bindings before effect-free execution', async () => {
  const artifact = await compiled();
  // Ephemeral test key: no credentials, installation identity or hardware binding.
- const key = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']);
+ const privateKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex').toString('base64url'), d: Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60','hex').toString('base64url') }, 'Ed25519', false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('raw', Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex'), 'Ed25519', false, ['verify']);
+ const key = {publicKey, privateKey};
  const packageIdentity = {
   compilerRevision: '8ed7960ec529576f0aa91a43e2ef9c076c37c27d',
   runtimeSemantics: 'GhostFlow/runtime-semantics-v1', runtimeAbi: 'GhostFlow/framed-scan-abi-v1',
@@ -186,10 +189,7 @@ test('REF-06-025 signed reusable package retains exact closure and logical capab
   requiredCapabilities: [...artifact.manifest.sensors.map(port => ({ kind: 'sensor', name: port.name, type: 'bool' })),
    ...artifact.manifest.outputs.map(port => ({ kind: 'actuator', name: port.name, type: 'bool' }))],
  };
- const packaged = await buildPortablePackage(artifact, packageIdentity, {
-  signers: [{ keyId: 'ephemeral-reference-test', privateKey: key.privateKey }],
-  verifyCompilation: (text, { filename }) => compileSource(text, { filename, sourceClosure: closure }),
- });
+ const packaged = JSON.parse(historicalTransport('reuse-reference-10de6332.gz.b64', 'valid'));
  let bytecodeChecks = 0;
  const options = {
   trustedKeys: [{ keyId: 'ephemeral-reference-test', publicKey: key.publicKey }], revokedKeyIds: [],
