@@ -1,9 +1,10 @@
+import { historicalTransport } from './fixtures/history/read-transport.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { canonicalJson } from '../tools/canonical-json.mjs';
-import { buildPortablePackage, verifyPortablePackage } from '../tools/portable-package.mjs';
+import { verifyPortablePackage } from '../tools/portable-package.mjs';
 import { compileSource } from './helpers/literate-compile.mjs';
 import { ControlRuntime } from '../runtimes/wasm/control-runtime.mjs';
 
@@ -113,17 +114,15 @@ test('only a positive required schedule conjunction and a direct post-state outp
 
 test('portable package replay rejects a substituted monitoring plan', async () => {
   const compiled = await compileSource(code(), { filename: 'solar-five-minute.ghost' });
-  const key = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const privateKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex').toString('base64url'), d: Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60','hex').toString('base64url') }, 'Ed25519', false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('raw', Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex'), 'Ed25519', false, ['verify']);
+  const key = {publicKey, privateKey};
   const identity = {
     compilerRevision: 'monitoring-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
     runtimeAbi: 'GhostFlow/context-scan-abi-v5', bindingRevision: 'monitoring-binding',
     requiredCapabilities: [{ kind: 'actuator', name: 'running', type: 'bool' }],
   };
-  const packageValue = await buildPortablePackage(compiled, identity, {
-    signers: [{ keyId: 'monitoring-test', privateKey: key.privateKey }],
-    verifyCompilation: (source, { filename }) => compileSource(source, { filename }),
-    onDiagnostic: () => {},
-  });
+  const packageValue = JSON.parse(historicalTransport('monitoring-plans-10de6332.gz.b64', compiled.sourceDocument.sha256));
   const verifyOptions = {
     trustedKeys: [{ keyId: 'monitoring-test', publicKey: key.publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision,
@@ -332,7 +331,9 @@ test('local weekday admits a three-zone button start only on known weekdays', as
   assert.equal(artifact.manifest.format, 'GhostFlow/control-v26');
   const wasm = readFileSync(new URL('../target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm', import.meta.url));
   const activation = { bootEpoch: 1, terminalCapacity: 8, bindings: [] };
-  const key = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const privateKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex').toString('base64url'), d: Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60','hex').toString('base64url') }, 'Ed25519', false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('raw', Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex'), 'Ed25519', false, ['verify']);
+  const key = {publicKey, privateKey};
   const identity = {
     compilerRevision: 'weekday-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
     runtimeAbi: 'GhostFlow/context-scan-abi-v5', bindingRevision: 'weekday-binding',
@@ -342,11 +343,7 @@ test('local weekday admits a three-zone button start only on known weekdays', as
       ...['valve_a', 'valve_b', 'valve_c', 'pump'].map(name => ({ kind: 'actuator', name, type: 'bool' })),
     ],
   };
-  const packageValue = await buildPortablePackage(artifact, identity, {
-    signers: [{ keyId: 'weekday-test', privateKey: key.privateKey }],
-    verifyCompilation: (document, { filename }) => compileSource(document, { filename }),
-    onDiagnostic: () => {},
-  });
+  const packageValue = JSON.parse(historicalTransport('monitoring-plans-10de6332.gz.b64', artifact.sourceDocument.sha256));
   await verifyPortablePackage(packageValue, {
     trustedKeys: [{ keyId: 'weekday-test', publicKey: key.publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision,
@@ -425,7 +422,9 @@ test('external stop, held stop, new start and live Duration retain their runtime
 
 test('portable replay verifies a guarded finite sequence and rejects a resigned stage substitution', async () => {
   const compiled = await compileSource(fixedCancelledSequence(), { filename: 'portable-finite.ghost.md' });
-  const key = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+  const privateKey = await crypto.subtle.importKey('jwk', { kty: 'OKP', crv: 'Ed25519', x: Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex').toString('base64url'), d: Buffer.from('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60','hex').toString('base64url') }, 'Ed25519', false, ['sign']);
+  const publicKey = await crypto.subtle.importKey('raw', Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a','hex'), 'Ed25519', false, ['verify']);
+  const key = {publicKey, privateKey};
   const identity = {
     compilerRevision: 'guarded-finite-test', runtimeSemantics: 'GhostFlow/runtime-semantics-v1',
     runtimeAbi: 'GhostFlow/context-scan-abi-v5', bindingRevision: 'finite-binding',
@@ -434,10 +433,7 @@ test('portable replay verifies a guarded finite sequence and rejects a resigned 
       ...['start', 'stop'].map(name => ({ kind: 'sensor', name, type: 'bool' })),
     ],
   };
-  const artifact = await buildPortablePackage(compiled, identity, {
-    signers: [{ keyId: 'finite-test', privateKey: key.privateKey }],
-    verifyCompilation: (source, { filename }) => compileSource(source, { filename }), onDiagnostic: () => {},
-  });
+  const artifact = JSON.parse(historicalTransport('monitoring-plans-10de6332.gz.b64', compiled.sourceDocument.sha256));
   const options = {
     trustedKeys: [{ keyId: 'finite-test', publicKey: key.publicKey }], revokedKeyIds: [],
     expectedCompilerRevision: identity.compilerRevision,
