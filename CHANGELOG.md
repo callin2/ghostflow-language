@@ -1,5 +1,9 @@
 # Changelog
 
+## GFB30 optional sensor strategies
+
+Plain GFB30 control programs can select a strategy from the installed capabilities at activation. A missing optional sensor can select the fallback; a missing or faulty sample from an installed sensor does not switch strategies. Multi-strategy programs with extended runtime features remain unsupported.
+
 ## Civil schedule checkpoint and host pause — 2026-11-12
 
 Daily occurrence retention stores only the latest terminal civil day and its folds. Earlier days remain consumed across a wall-clock rewind or reboot. This prevents normal daily operation from exhausting a lifetime-sized ledger; the 200-day native regression checks bounded storage and replay suppression.

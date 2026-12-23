@@ -974,9 +974,12 @@ impl Module {
             return Err(Error::new("GFB format 26 requires weekday conditions"));
         }
         if format_version == 30 {
-            let [strategy] = strategies.as_slice() else {
-                return Err(Error::new("GFB30 requires one strategy"));
-            };
+            // Capability-selected strategies share the plain scan format. Extended
+            // feature records below are still validated for a single strategy.
+            if features != 0 && strategies.len() != 1 {
+                return Err(Error::new("extended GFB30 features require one strategy"));
+            }
+            let strategy = &strategies[0];
             let mut actual = features & (4 | 32 | 64);
             if inputs.iter().any(|f| f.name.starts_with("__gf_output_")) {
                 actual |= 128;

@@ -168,6 +168,23 @@ test('REF-04-035 explicit absent sensor selects Baseline', async () => {
 
 const moisture = { kind: 'sensor', name: 'moisture', type: 'Percent' };
 
+test('GFB30 chooses the installed sensor strategy or its fallback with identical bytes', async () => {
+  const compiled = await compileSource('<!-- ghostflow:gfb30 -->\n' + activeSource, { filename: 'optional-moisture.ghost.md' });
+  assert.equal(Buffer.from(compiled.bytes).readUInt16LE(4), 30);
+  for (const capabilities of [[], [moisture]]) {
+    const host = await ControlRuntime.instantiateFramed(wasm, compiled, { capabilities });
+    softwareQualityObservations(host);
+    try {
+      const scan = (nowMs, samples = {}) => host.step({ nowMs, inputs: { scheduled: true }, samples }).vm;
+      assert.equal(scan(0).safe.pump, capabilities.length === 0);
+      if (capabilities.length) {
+        assert.equal(scan(1, { moisture: sample(1, 'Good', 20) }).safe.pump, true);
+        assert.equal(scan(2, { moisture: sample(2, 'Good', 40) }).safe.pump, false);
+      }
+    } finally { host.dispose(); }
+  }
+});
+
 test('strategy where checks matched metadata in both hosts and rejects runtime inputs', async () => {
   const source = `# Metadata selection
 

@@ -801,7 +801,7 @@ function emitGfb(moduleIr, { onExpressions, unified } = {}) {
   const format=dailyWindowRun?28:weekdayDaily?27:weekdayConditions?26:preludeKinds.has('solar-weekday-pulse')||preludeKinds.has('tide-weekday-run')?24:preludeKinds.has('at-window')?23:civilRange?21:timeSlotsRange?20:liveRangeStart?19:calendarExecution?18:preludeKinds.has('solar-context-pulse')?16:preludeKinds.has('holiday-daily-pulse')?15:preludeKinds.has('at-pulse')?14:extendedNatural?13:preludeKinds.has('utc-range')?12:hasContext?11:hasDailySlots?9:hasDaily?8:hasPid?7:hasTrueFors?6:hasSchedules?5:temporal?4:format3?3:intDeclarations||intExpressions?2:1;
   const w=new Writer();w.bytes(UTF8.encode('GFB1'));w.u16(unified ? UNIFIED_VERSION : format);
   if (unified) {
-    if (strategies.length !== 1 || [...preludeKinds].some(k=>['schedule','accounting-result'].includes(k)) || hasTrueFors && preludeKinds.has('window')) {
+    if (strategies.length !== 1 && (preludeKinds.size || hasPid || unified.rollingOutput || unified.outputObservations) || [...preludeKinds].some(k=>['schedule','accounting-result'].includes(k)) || hasTrueFors && preludeKinds.has('window')) {
       throw new CompileError('unsupported required GFB30 prelude');
     }
     const policy = unified.rollingOutput;

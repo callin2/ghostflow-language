@@ -3508,13 +3508,13 @@
       "files": {
         "en": {
           "path": "CHANGELOG.md",
-          "sha256": "e6c661173230d9261787c14d8c8c660be2937f4dbdfc0439a7ede6f574fdcfc7"
+          "sha256": "0711cfcb363dfbd404a934f45a1b41892d0d30308b06bba94ed579794240de19"
         },
         "ko": {
           "path": "CHANGELOG.ko.md",
-          "sha256": "bc8ca1da24c5cfcf69010aae91fc2404708925873b413187b94a0e367eb3a8b3",
+          "sha256": "9016532028172ef79f49f1627149244b954c3ae2c69a44914cdbe8e983de8e66",
           "from": "en",
-          "sourceSha256": "e6c661173230d9261787c14d8c8c660be2937f4dbdfc0439a7ede6f574fdcfc7"
+          "sourceSha256": "0711cfcb363dfbd404a934f45a1b41892d0d30308b06bba94ed579794240de19"
         }
       }
     },

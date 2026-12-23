@@ -1866,7 +1866,8 @@ class Lowerer {
       if (new TextEncoder().encode(sexpr(module)).length > 1024 * 1024) throw new CompileError('source byte limit exceeded');
       if (unified) {
         const m = this.manifest;
-        if (m.strategies?.length || m.adaptPolicy || m.signals.some(s=>!['window','true-for','debounce','hold-last'].includes(s.kind))
+        if (m.adaptPolicy && (m.signals.length || contextForms.length || accountingExecution || m.outputObservations || m.objectives?.length)
+            || m.signals.some(s=>!['window','true-for','debounce','hold-last'].includes(s.kind))
             || m.signals.length && (contextForms.length || accountingExecution || m.outputObservations || m.objectives?.length)
             || m.objectives?.length && (m.outputObservations || accountingExecution)
             || solarForms.length || this.accountingResults.length) {
