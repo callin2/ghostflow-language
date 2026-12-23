@@ -1,0 +1,11 @@
+{
+  "identity": {
+    "baseVersion": "0.1.0",
+    "buildNumber": 397,
+    "buildVersion": "0.1.0-build.397",
+    "repo": "github.com/callin2/ghostflow-language",
+    "schema": 1,
+    "sourceSHA": "a3976b12cf694020839659657b198cb2099ec6ee"
+  },
+  "wasmSha256": "ee153f531781662093d7d876872d78d53b1e63add7a4b129268d47feaff85115"
+}
