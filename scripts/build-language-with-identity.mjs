@@ -28,5 +28,9 @@ const identity=JSON.parse(readFileSync(process.env.FARM_BUILD_IDENTITY_FILE));
 if(mode==='--wasm'){
  const wasm=readFileSync(root+'target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm');
  mkdirSync(root+'build',{recursive:true});
- writeFileSync(root+'build/build-identity.json',JSON.stringify({identity,wasmSha256:createHash('sha256').update(wasm).digest('hex')},null,2)+'\n');
+ const record=JSON.stringify({identity,wasmSha256:createHash('sha256').update(wasm).digest('hex')},null,2)+'\n';
+ writeFileSync(root+'build/build-identity.json',record);
+ mkdirSync(root+'artifacts/wasm',{recursive:true});
+ writeFileSync(root+'artifacts/wasm/ghostflow_wasm.wasm',wasm);
+ writeFileSync(root+'artifacts/wasm/build-identity.json',record);
 }

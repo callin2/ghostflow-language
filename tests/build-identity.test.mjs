@@ -28,7 +28,11 @@ test('language wrapper binds issued ID to output bytes, burns failures and rejec
  const env={...process.env,PATH:bin+':'+process.env.PATH};delete env.FARM_BUILD_CONTEXT;delete env.FARM_BUILD_IDENTITY_FILE;
  const command=['scripts/build-language-with-identity.mjs','--wasm'];run(repo,process.execPath,command,env);
  const first=JSON.parse(readFileSync(join(repo,'build/build-identity.json')));assert.equal(first.identity.buildVersion,'0.1.0-build.1');assert.equal(first.identity.sourceSHA,run(repo,'git',['rev-parse','HEAD']).trim());assert.equal(first.wasmSha256,createHash('sha256').update(readFileSync(join(repo,'target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm'))).digest('hex'));
+ const published=readFileSync(join(repo,'artifacts/wasm/ghostflow_wasm.wasm'));
+ assert.deepEqual(JSON.parse(readFileSync(join(repo,'artifacts/wasm/build-identity.json'))),first);
+ assert.equal(createHash('sha256').update(published).digest('hex'),first.wasmSha256);
  assert.equal(spawnSync(process.execPath,command,{cwd:repo,env:{...env,TEST_FAIL:'1'}}).status,7);assert.equal(existsSync(join(repo,'build/build-identity.json')),false);
+ assert.deepEqual(JSON.parse(readFileSync(join(repo,'artifacts/wasm/build-identity.json'))),first);
  run(repo,process.execPath,command,env);assert.equal(JSON.parse(readFileSync(join(repo,'build/build-identity.json'))).identity.buildNumber,3);
  assert.notEqual(spawnSync(process.execPath,['scripts/build-language-with-identity.mjs','--artifact','--wasm'],{cwd:repo,env}).status,0);
  // Direct public verifier entered under another repository's genuine context
