@@ -1,5 +1,13 @@
 # GhostFlow language ownership
 
+## Before any workaround, bypass or authentication change
+
+Before security or authentication design, review, edits, configuration or deployment, read the [program and board access rules](https://github.com/callin2/farm_studio_system/blob/2305856cee1b275c03f0c9ed477f93f20b24336a/docs/design/PROGRAM-AUTH-TO-BE.ko.md) and the provider's actual contract and implementation. Stop and report missing or conflicting guidance. Keep farmers' source independent of board connections and keys. Possessing a file grants no control.
+
+**Every workaround or bypass, even outside authentication**, is subject to section 3 of the linked rules. Explain where the normal path is blocked, the proper fix, and the scope, risks and removal conditions of the proposed workaround. **Do not implement, apply or run it without explicit prior permission from the user personally.** General instructions and delegated demos do not count. Existing prohibitions and authentication requirements still apply.
+
+Before **any** authentication change, use the linked form to explain effects on source, permissions, wiring and operation for reset/disconnection, failed board replacement, multiple greenhouses and use before purchase. Obtain **explicit prior permission from the user (owner) personally**. Include development exceptions, recovery, keys, signatures and connection or storage work affecting access or trust, such as changing lookup by cabinet ID and public key. Without permission or outside its scope, only read-only investigation and proposals are allowed. General instructions, demos and automatic deployment do not count.
+
 ## 작업 범위 라우팅
 
 공통 작업 원칙과 적용 범위는 Farm Studio의 [WORK-GUIDANCE.ko.md](https://github.com/callin2/farm_studio_system/blob/dev/docs/WORK-GUIDANCE.ko.md)를 따른다. 이 저장소에서는 GhostFlow 문법·파서·타입·컴파일·VM·WASM 의미만 수정하고, Authoring·API·Simulator·Device의 소비자 동작은 해당 저장소에서 수정한다.

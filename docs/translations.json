@@ -953,31 +953,31 @@
       "files": {
         "en": {
           "path": "AGENTS.md",
-          "sha256": "1f7f759e645f1179e3231a08db31405e81182d6481ccac899efeef80d2f85985"
+          "sha256": "bdea06bf9012b5620cd50a18eb075d64969c425ad4437be4900f1eedcd7efd0c"
         },
         "ko": {
           "path": "AGENTS.ko.md",
-          "sha256": "6c4078e116cd7f1abcd31f9c2cf9601779ea722bd9c5a9748410da1ce45faece",
+          "sha256": "9278ed83b96b97b377a6f808be57a8785b5382edb348e72af034b500ff5fa823",
           "from": "en",
-          "sourceSha256": "1f7f759e645f1179e3231a08db31405e81182d6481ccac899efeef80d2f85985"
+          "sourceSha256": "bdea06bf9012b5620cd50a18eb075d64969c425ad4437be4900f1eedcd7efd0c"
         },
         "zh": {
           "path": "AGENTS.zh.md",
-          "sha256": "f43c529b6182ae6992e1690ef2d7380646788140f3d7be45f1424dd13d7fbc0b",
+          "sha256": "0c75f8ac38074fbb0ce96f808fb706a76a3c80d0845431f6f076991bdb89e4bd",
           "from": "en",
-          "sourceSha256": "1f7f759e645f1179e3231a08db31405e81182d6481ccac899efeef80d2f85985"
+          "sourceSha256": "bdea06bf9012b5620cd50a18eb075d64969c425ad4437be4900f1eedcd7efd0c"
         },
         "es": {
           "path": "AGENTS.es.md",
-          "sha256": "623d3349533706a645cb7b3d68a261d56b4ab4e5d4642c6ff8063d290458703f",
+          "sha256": "906482fff979d3347259fb4ca6d66b99fc71f5fb89ef760170a584d8bb322f36",
           "from": "en",
-          "sourceSha256": "1f7f759e645f1179e3231a08db31405e81182d6481ccac899efeef80d2f85985"
+          "sourceSha256": "bdea06bf9012b5620cd50a18eb075d64969c425ad4437be4900f1eedcd7efd0c"
         },
         "ja": {
           "path": "AGENTS.ja.md",
-          "sha256": "3607a125ef4e9f9fd7427eca79f34c91feffffd798550d4ca5fca54ee35ab419",
+          "sha256": "51cd026386803353733f97add09e64ad4753ca1c9adfa1fd329f45c377a25391",
           "from": "en",
-          "sourceSha256": "1f7f759e645f1179e3231a08db31405e81182d6481ccac899efeef80d2f85985"
+          "sourceSha256": "bdea06bf9012b5620cd50a18eb075d64969c425ad4437be4900f1eedcd7efd0c"
         }
       }
     },
@@ -1093,31 +1093,31 @@
       "files": {
         "en": {
           "path": "CONTRIBUTING.md",
-          "sha256": "01902be57f7005b0061cec2ad9b610b9a14ab15ada31bd39c8abd4623a37f0ca"
+          "sha256": "c9b201168f27acd7bf7c9ac68430cbb6b5543318fdc79544dbc5eee8ebbe5560"
         },
         "ko": {
           "path": "CONTRIBUTING.ko.md",
-          "sha256": "50e6ce243b6b86df868b0e2674c0b620d1cf27d4bee5f81a5748a2f68f740cd8",
+          "sha256": "b414ec34d8307f5ff28925672c5260af399f6489e97363015044da9cd271ffd6",
           "from": "en",
-          "sourceSha256": "01902be57f7005b0061cec2ad9b610b9a14ab15ada31bd39c8abd4623a37f0ca"
+          "sourceSha256": "c9b201168f27acd7bf7c9ac68430cbb6b5543318fdc79544dbc5eee8ebbe5560"
         },
         "zh": {
           "path": "CONTRIBUTING.zh.md",
-          "sha256": "b98054b49591e60b62836488982e524114a8153eb8c3f7fc34e19d41abc8ec63",
+          "sha256": "0164b3e3793f048986e1f7c11bb580ac3b5fa5ea5bfd1b845660d51222897ce3",
           "from": "en",
-          "sourceSha256": "01902be57f7005b0061cec2ad9b610b9a14ab15ada31bd39c8abd4623a37f0ca"
+          "sourceSha256": "c9b201168f27acd7bf7c9ac68430cbb6b5543318fdc79544dbc5eee8ebbe5560"
         },
         "es": {
           "path": "CONTRIBUTING.es.md",
-          "sha256": "47d2306c20e4260612cd524db7e7f50d5f9a1719c87f297bef6f3ad451456786",
+          "sha256": "bf4455c5f6d52a9264a825c993205c1edf395402c44370e18fcecbceefb19640",
           "from": "en",
-          "sourceSha256": "01902be57f7005b0061cec2ad9b610b9a14ab15ada31bd39c8abd4623a37f0ca"
+          "sourceSha256": "c9b201168f27acd7bf7c9ac68430cbb6b5543318fdc79544dbc5eee8ebbe5560"
         },
         "ja": {
           "path": "CONTRIBUTING.ja.md",
-          "sha256": "9e81499195e1ebf58fb8079419ac9e174af92b3fa1e8e3e4dc9a94d354f9cd4a",
+          "sha256": "d3708e686e1c1502cab7ca3422091241384e76d1dba81a9040682ced4d26ee50",
           "from": "en",
-          "sourceSha256": "01902be57f7005b0061cec2ad9b610b9a14ab15ada31bd39c8abd4623a37f0ca"
+          "sourceSha256": "c9b201168f27acd7bf7c9ac68430cbb6b5543318fdc79544dbc5eee8ebbe5560"
         }
       }
     },
@@ -1513,31 +1513,31 @@
       "files": {
         "en": {
           "path": "docs/DEVELOPMENT-WORKFLOW.md",
-          "sha256": "008ade6e39e34f5b98bbc19e663cd7f622932f393b583d493af7b87e919e1427"
+          "sha256": "9405e5b969f05486c0d2615513fe3649cb62c8e8dbda0f78f03e545168f04914"
         },
         "ko": {
           "path": "docs/DEVELOPMENT-WORKFLOW.ko.md",
-          "sha256": "a51b5dce2b3a32cb675455eabcfbabf647d53bab7cf532ec70660e8a53c40009",
+          "sha256": "33d00100cc1e099a394bcb0abc28aafaab1f00f2fd8931313e1dd8aa5437f6f5",
           "from": "en",
-          "sourceSha256": "008ade6e39e34f5b98bbc19e663cd7f622932f393b583d493af7b87e919e1427"
+          "sourceSha256": "9405e5b969f05486c0d2615513fe3649cb62c8e8dbda0f78f03e545168f04914"
         },
         "zh": {
           "path": "docs/DEVELOPMENT-WORKFLOW.zh.md",
-          "sha256": "260edbb342acd135b88a322def6362e682ab1962a069a80cdf0a5d6cf2af5562",
+          "sha256": "4c98780ed777990b817f981306d6f44b843bb0f7506d92a1226178a4554a7e11",
           "from": "en",
-          "sourceSha256": "008ade6e39e34f5b98bbc19e663cd7f622932f393b583d493af7b87e919e1427"
+          "sourceSha256": "9405e5b969f05486c0d2615513fe3649cb62c8e8dbda0f78f03e545168f04914"
         },
         "es": {
           "path": "docs/DEVELOPMENT-WORKFLOW.es.md",
-          "sha256": "e03f831153c0b1719c966791e2043c33032468fe30ddd4e199bb473244f5476b",
+          "sha256": "4a529ef2aec91dbf9419b9faf8c694c19c7065d71eead4cfaba530029ef8faa9",
           "from": "en",
-          "sourceSha256": "008ade6e39e34f5b98bbc19e663cd7f622932f393b583d493af7b87e919e1427"
+          "sourceSha256": "9405e5b969f05486c0d2615513fe3649cb62c8e8dbda0f78f03e545168f04914"
         },
         "ja": {
           "path": "docs/DEVELOPMENT-WORKFLOW.ja.md",
-          "sha256": "d4f6fdc6bef76cf432c601337d30eeae90e0f7a6b17ccc34419373bd2f6965aa",
+          "sha256": "f8b76c67a11545dfd7d90e4822019afe5a7e2fe1b6856e76c9a57ec82d965bc9",
           "from": "en",
-          "sourceSha256": "008ade6e39e34f5b98bbc19e663cd7f622932f393b583d493af7b87e919e1427"
+          "sourceSha256": "9405e5b969f05486c0d2615513fe3649cb62c8e8dbda0f78f03e545168f04914"
         }
       }
     },
@@ -5333,31 +5333,31 @@
       "files": {
         "en": {
           "path": ".github/pull_request_template.md",
-          "sha256": "a6029f6465ada6dcc5ac12fb17a901a922745de3203819f42dbac0ce3057ca84"
+          "sha256": "db729a6c34875b79b9a7d1f5f134d7d99ac6862d0a60c07784221a308895cccf"
         },
         "ko": {
           "path": ".github/pull_request_template.ko.md",
-          "sha256": "c0e62edbfa79568937c49205324116557e143103fff98b0ff8929566e746041b",
+          "sha256": "b2589330a7f24f3bc88f848948c109b699e6ac2b84077cf583eb368da503ba62",
           "from": "en",
-          "sourceSha256": "a6029f6465ada6dcc5ac12fb17a901a922745de3203819f42dbac0ce3057ca84"
+          "sourceSha256": "db729a6c34875b79b9a7d1f5f134d7d99ac6862d0a60c07784221a308895cccf"
         },
         "zh": {
           "path": ".github/pull_request_template.zh.md",
-          "sha256": "5b12fa505a0b4ffc3d6f6c101e1f43482d9191e1f08ecd116727745c5afe7aec",
+          "sha256": "55099a6345779c1c753a2a0a3eb490f2e10a0fd747230148f9523b367fb66573",
           "from": "en",
-          "sourceSha256": "a6029f6465ada6dcc5ac12fb17a901a922745de3203819f42dbac0ce3057ca84"
+          "sourceSha256": "db729a6c34875b79b9a7d1f5f134d7d99ac6862d0a60c07784221a308895cccf"
         },
         "es": {
           "path": ".github/pull_request_template.es.md",
-          "sha256": "9f17f980d7ebc909f95d581a6a9163797a13da93241f7bde2b0435acc74051a9",
+          "sha256": "7f645c32476d8fb93a6c99caf5948898b6c4aada79e6a37ca158f10754e68087",
           "from": "en",
-          "sourceSha256": "a6029f6465ada6dcc5ac12fb17a901a922745de3203819f42dbac0ce3057ca84"
+          "sourceSha256": "db729a6c34875b79b9a7d1f5f134d7d99ac6862d0a60c07784221a308895cccf"
         },
         "ja": {
           "path": ".github/pull_request_template.ja.md",
-          "sha256": "9f47061514fe09b2855aa8d6400172a5c647551e09cc963bd4492997bb30ec04",
+          "sha256": "76287bdc8a361cbabc0675cba43f6c7bdb90c73ce956950a1b63b731938a65cd",
           "from": "en",
-          "sourceSha256": "a6029f6465ada6dcc5ac12fb17a901a922745de3203819f42dbac0ce3057ca84"
+          "sourceSha256": "db729a6c34875b79b9a7d1f5f134d7d99ac6862d0a60c07784221a308895cccf"
         }
       }
     },
