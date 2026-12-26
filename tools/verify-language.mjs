@@ -35,6 +35,7 @@ export const LANGUAGE_TESTS = Object.freeze([
   'tests/io-role-documentation.test.mjs',
   'tests/doc-index.test.mjs',
   'tests/verified-wasm-artifact.test.mjs',
+  'tests/language-execution.test.mjs',
   'tests/ci-verification-routing.test.mjs',
   'tests/delete-merged-pr-branch.test.mjs',
   'tests/cli-process.test.mjs',

@@ -1,0 +1,33 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync,rmSync,writeFileSync,mkdirSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {verifyInstalledRuntime} from '../tools/resolve-dev-wasm.mjs';
+
+test('documentation changes preserve runtime compatibility, code and artifact changes do not', t => {
+  const dir=mkdtempSync(join(tmpdir(),'language-execution-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',['-C',dir,'-c','user.name=Test','-c','user.email=test@example.invalid',...args],{encoding:'utf8'}).trim();
+  git('init','-q');
+  const commit=()=>{git('add','.');git('commit','--no-gpg-sign','-qm','fixture');return git('rev-parse','HEAD');};
+  const bytes=Buffer.from('0061736d01000000','hex');
+  const sha=data=>createHash('sha256').update(data).digest('hex');
+  const identity={repo:'github.com/callin2/ghostflow-language',schema:1,baseVersion:'1',buildVersion:'1-build.1',buildNumber:1,sourceSHA:'1'.repeat(40)};
+  const record=JSON.stringify({identity,wasmSha256:sha(bytes)});
+  mkdirSync(join(dir,'artifacts/wasm'),{recursive:true});
+  writeFileSync(join(dir,'artifacts/wasm/build-identity.json'),record);
+  writeFileSync(join(dir,'artifacts/wasm/ghostflow_wasm.wasm'),bytes);
+  const runtime={revision:commit(),wasmSha256:sha(bytes),languageDev:{manifestSha256:sha(record),buildIdentity:identity}};
+  writeFileSync(join(dir,'README.md'),'instructions');
+  const selected=commit();
+  assert.equal(verifyInstalledRuntime(dir,runtime,bytes).revision,selected);
+  assert.throws(()=>verifyInstalledRuntime(dir,runtime,Buffer.alloc(8)),/runtime or build record/);
+  assert.throws(()=>verifyInstalledRuntime(dir,{...runtime,languageDev:{...runtime.languageDev,manifestSha256:'0'.repeat(64)}},bytes),/runtime or build record/);
+  mkdirSync(join(dir,'tools'));
+  writeFileSync(join(dir,'tools/control.mjs'),'export const version=2;');
+  commit();
+  assert.throws(()=>verifyInstalledRuntime(dir,runtime,bytes),/execution input differs: tools\/control/);
+});
