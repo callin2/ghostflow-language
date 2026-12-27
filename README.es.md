@@ -128,7 +128,8 @@ Otros módulos son titulares de todo lo que queda fuera del lenguaje:
 
 | Módulo | Es titular de |
 | --- | --- |
-| API | Redacción con LLM, contexto de la instalación, almacenamiento del código fuente, orquestación del despliegue |
+| Authoring | Redacción y revisión de `.ghost.md` |
+| API | Solicitudes al LLM, contexto de la instalación, almacenamiento del código fuente, orquestación del despliegue |
 | Frontend | Interacción y visualización |
 | Firmware del Device | Mapeos de la placa y E/S física |
 
@@ -142,12 +143,14 @@ Necesita **Node.js 22+**, npm y una cadena de herramientas de Rust cuyo Cargo
 admita lockfile v4. El tutorial se ejecuta en macOS o Linux. La configuración
 puede descargar dependencias.
 
-Instale las dependencias y ejecute la verificación completa en el host:
+Para comprobar solo el compilador, ejecute `npm ci --ignore-scripts` y `npm run test:compiler`.
+Tanto `npm test` como `npm run test:node` solicitan en línea un número de compilación compartido mediante Python 3 y Git. Ejecútelos solo con permiso para asignarlo. Descargue las dependencias antes de las comprobaciones sin conexión de Cargo:
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -176,7 +179,7 @@ Los resultados en el host no demuestran el comportamiento de la E/S física.
 | [Referencia del lenguaje](docs/LANGUAGE-REFERENCE.es.md) | Filosofía, sintaxis, semántica y fundamento de las funcionalidades |
 | [Tutorial](docs/TUTORIAL.es.md) · [ejemplos canónicos](examples/) | Reglas de control que puede leer y ejecutar |
 | [FAQ de programación](docs/language_faq.es.md) | Orientación de programación centrada en tareas |
-| [Estado de las funcionalidades de la referencia](docs/REFERENCE-FEATURE-STATUS.es.md) | Madurez actual, titularidad y evidencia ejecutable |
+| [Estado de las funcionalidades de la referencia](docs/REFERENCE-FEATURE-STATUS.md) | Madurez actual, titularidad y evidencia ejecutable |
 | [Documentación en English / 한국어](docs/DOCUMENTATION.es.md) | El catálogo de documentos bilingüe |
 
 ## Alcance actual y contribuciones
@@ -206,15 +209,13 @@ Antes de hacer cambios, lea la [guía de contribución para agentes de codificac
   Los archivos históricos `.ghost` situados junto a sus documentos `.ghost.md` son
   evidencia no ejecutable, no entradas de fuente admitidas.
 - **Comprobaciones específicas.** `npm run test:compiler` comprueba el
-  comportamiento del compilador sin construir WASM. `npm run test:node` usa un
-  artefacto WASM ya construido y registra evidencia parcial del host.
+  comportamiento del compilador sin construir WASM. `npm run test:node` requiere
+  WASM local y los ejecutables release `run`, `scan_tape` y `scenario_scan` en `target/` y registra evidencia parcial del host.
   `npm run test:contract` comprueba los contratos de identidad de integración y de
   evidencia. Las comprobaciones parciales no sustituyen a `npm test`.
 - **Versiones.** Los consumidores de versiones preservan los hashes exactos de la
   fuente, del bytecode y del manifiesto, la revisión del compilador/núcleo y el
-  perfil/ABI admitido. Este checkout no contiene evidencia de compilaciones
-  anteriores, firmware, conectores de modelos en vivo, datos de instalaciones ni
-  archivos privados de chats.
+  perfil/ABI admitido. [resolveDevWasm](tools/resolve-dev-wasm.mjs) lee `ghostflow_wasm.wasm` y `build-identity.json` de `artifacts/wasm/` en el mismo commit de `dev` remoto. Distinga ese commit del `sourceSHA` de compilación y de los resultados locales.
 
 </details>
 

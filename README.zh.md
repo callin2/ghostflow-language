@@ -102,7 +102,8 @@ flowchart TB
 
 | 模块 | 负责 |
 | --- | --- |
-| API | LLM 编写、安装上下文、源存储、部署编排 |
+| Authoring | 编写和修改 `.ghost.md` |
+| API | LLM 请求、安装上下文、源存储、部署编排 |
 | 前端 | 交互与可视化 |
 | Device 固件 | 板卡映射与物理 I/O |
 
@@ -112,12 +113,13 @@ flowchart TB
 
 你需要 **Node.js 22+**、npm，以及一个其 Cargo 支持 lockfile v4 的 Rust 工具链。教程可在 macOS 或 Linux 上运行。安装过程可能会下载依赖。
 
-安装依赖并运行完整的宿主验证：
+如只需检查编译器，请依次运行 `npm ci --ignore-scripts` 和 `npm run test:compiler`。`npm test` 和 `npm run test:node` 都会通过 Python 3 和 Git 在线申请共享构建号。仅在获准分配构建号时运行。请在 Cargo 离线检查前下载依赖：
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -143,7 +145,7 @@ npm run tutorial
 | [语言参考](docs/LANGUAGE-REFERENCE.zh.md) | 理念、语法、语义和特性设计依据 |
 | [教程](docs/TUTORIAL.zh.md) · [规范示例](examples/) | 可以阅读和运行的控制规则 |
 | [编程 FAQ](docs/language_faq.zh.md) | 面向任务的编程指导 |
-| [参考特性状态](docs/REFERENCE-FEATURE-STATUS.zh.md) | 当前成熟度、所有权和可执行证据 |
+| [参考特性状态](docs/REFERENCE-FEATURE-STATUS.md) | 当前成熟度、所有权和可执行证据 |
 | [English / 한국어 文档](docs/DOCUMENTATION.zh.md) | 双语文档目录 |
 
 ## 当前范围与贡献
@@ -158,8 +160,8 @@ GhostFlow 处于 **1.0 之前**阶段。语言参考既描述已实现的语义�
 - **编译器入口。** `tools/browser-toolchain.mjs` 在不使用 Node I/O 的情况下向浏览器和 Worker 提供编译器。`tools/toolchain.mjs` 为 Node 产物 I/O 封装同一个编译器。两者都接收完整的规范 `.ghost.md` 文档和一个不可变的源标识。
 - **包。** `tools/portable-package.mjs` 生成签名包。该包保留源、GFB、清单、源映射以及宿主兼容性标识。浏览器和 Device 使用方共享同一份验证器契约。参见[可移植 GFB 包 v1](docs/PORTABLE-PACKAGE.zh.md)。
 - **运行时。** `crates/ghostflow-core` 负责执行、信号和 station 仲裁。`runtimes/wasm` 和 `runtimes/node/ledger.mjs` 是参考宿主适配器。生成的产物是投影。位于对应 `.ghost.md` 文档旁边的历史 `.ghost` 文件是不可执行的证据，不是受支持的源输入。
-- **专门检查。** `npm run test:compiler` 在不构建 WASM 的情况下检查编译器行为。`npm run test:node` 使用已构建的 WASM 产物，并记录部分宿主证据。`npm run test:contract` 检查集成标识和证据契约。部分检查不能替代 `npm test`。
-- **发布。** 发布的使用方要保留确切的源、字节码和清单哈希值、编译器/核心修订版，以及受支持的 profile/ABI。此检出不包含任何先前的构建证据、固件、实时模型连接器、现场数据或私有聊天存档。
+- **专门检查。** `npm run test:compiler` 在不构建 WASM 的情况下检查编译器行为。`npm run test:node` 需要 `target/` 下的本地 WASM 和 release 版 `run`、`scan_tape`、`scenario_scan`，并记录部分宿主证据。`npm run test:contract` 检查集成标识和证据契约。部分检查不能替代 `npm test`。
+- **发布。** 发布的使用方要保留确切的源、字节码和清单哈希值、编译器/核心修订版，以及受支持的 profile/ABI。[resolveDevWasm](tools/resolve-dev-wasm.mjs) 从远程 `dev` 的同一提交读取 `artifacts/wasm/` 中的 `ghostflow_wasm.wasm` 和 `build-identity.json`。请区分该提交、构建记录中的 `sourceSHA` 和本地测试结果。
 
 </details>
 

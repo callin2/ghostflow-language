@@ -3438,31 +3438,31 @@
       "files": {
         "en": {
           "path": "docs/VERIFICATION.md",
-          "sha256": "2a6f59d771b9c950ba5338c5937fbc48bbb939ce268c98b1cafebccf523811eb"
+          "sha256": "4cd2e1c03d25f1f47963b1ad62761c1315055be738e1d3ead32b2acd46a815ff"
         },
         "ko": {
           "path": "docs/VERIFICATION.ko.md",
-          "sha256": "a01f9bf7fecdddd4759186dcef272b481868417c356cafacfb60aaebaf7841d5",
+          "sha256": "892d48da60e2687b1d2e10d59d5a97e5c4174159630f88c193e9290e7b60120c",
           "from": "en",
-          "sourceSha256": "2a6f59d771b9c950ba5338c5937fbc48bbb939ce268c98b1cafebccf523811eb"
+          "sourceSha256": "4cd2e1c03d25f1f47963b1ad62761c1315055be738e1d3ead32b2acd46a815ff"
         },
         "zh": {
           "path": "docs/VERIFICATION.zh.md",
-          "sha256": "f6467574f51dcada4e262a3eb9076f4500e450bf1aa4195ace344d028525ab86",
+          "sha256": "e7bc0f26a7abb53ae1cc6c0004e2005e0719c842a18f5608ba566662c6cc35f2",
           "from": "en",
-          "sourceSha256": "2a6f59d771b9c950ba5338c5937fbc48bbb939ce268c98b1cafebccf523811eb"
+          "sourceSha256": "4cd2e1c03d25f1f47963b1ad62761c1315055be738e1d3ead32b2acd46a815ff"
         },
         "es": {
           "path": "docs/VERIFICATION.es.md",
-          "sha256": "65f531eae8961ae3da85b623de66619f4385940719e36aa0a32874ac76ecece1",
+          "sha256": "617766486a765be2a3f0d931284cc87f91c96c76eef324369d729e8683df1d09",
           "from": "en",
-          "sourceSha256": "2a6f59d771b9c950ba5338c5937fbc48bbb939ce268c98b1cafebccf523811eb"
+          "sourceSha256": "4cd2e1c03d25f1f47963b1ad62761c1315055be738e1d3ead32b2acd46a815ff"
         },
         "ja": {
           "path": "docs/VERIFICATION.ja.md",
-          "sha256": "05eb945cd6639614013c700c58fd03a3dc59b298ef38c7c35c2bb09961caaeea",
+          "sha256": "102578ad4747f738b36d0b549ec8cdd81ef2df2674ecb54b4e4d52d8cdb6ce42",
           "from": "en",
-          "sourceSha256": "2a6f59d771b9c950ba5338c5937fbc48bbb939ce268c98b1cafebccf523811eb"
+          "sourceSha256": "4cd2e1c03d25f1f47963b1ad62761c1315055be738e1d3ead32b2acd46a815ff"
         }
       }
     },
@@ -4225,31 +4225,31 @@
       "files": {
         "en": {
           "path": "README.md",
-          "sha256": "768b1637612aef9e9b0bb0ad4cb1939a64a69e5d4094e1519552fb2d13f38af8"
+          "sha256": "67a38e9f5d16c59723502648fb209d16ba558cbed86128f0217af3b7694e699b"
         },
         "ko": {
           "path": "README.ko.md",
-          "sha256": "a479c2a2a00a383331f0842787b730bc52e5d1842bd651e4df1a40c3aec44bed",
+          "sha256": "3f86d022c770158e8ef5ab525eb85830b731857c17f5ea35d9bdc37edaf7ab90",
           "from": "en",
-          "sourceSha256": "768b1637612aef9e9b0bb0ad4cb1939a64a69e5d4094e1519552fb2d13f38af8"
+          "sourceSha256": "67a38e9f5d16c59723502648fb209d16ba558cbed86128f0217af3b7694e699b"
         },
         "zh": {
           "path": "README.zh.md",
-          "sha256": "6304a9066bf2fa2e3b8cb612826c15fa85cafa210f1b45e856580ff5a4b19bc8",
+          "sha256": "47737e4476071eb983f2d6f4413ea76eb351dd3d70a6b0eec6f049a75efb3187",
           "from": "en",
-          "sourceSha256": "768b1637612aef9e9b0bb0ad4cb1939a64a69e5d4094e1519552fb2d13f38af8"
+          "sourceSha256": "67a38e9f5d16c59723502648fb209d16ba558cbed86128f0217af3b7694e699b"
         },
         "es": {
           "path": "README.es.md",
-          "sha256": "607a3e22abb8c64c88ac14ba98835c53709856cb99d2341cba5c8a43d10c950d",
+          "sha256": "093c443473cdfeef538f736e5225f3c08ad414210d92e2c433d6ed4463a2de63",
           "from": "en",
-          "sourceSha256": "768b1637612aef9e9b0bb0ad4cb1939a64a69e5d4094e1519552fb2d13f38af8"
+          "sourceSha256": "67a38e9f5d16c59723502648fb209d16ba558cbed86128f0217af3b7694e699b"
         },
         "ja": {
           "path": "README.ja.md",
-          "sha256": "d8739fe7e29ab53a728abdc3f5becb4d0a5d2fe89da73bbc2e8316e13467274d",
+          "sha256": "74fe73772aa5df80b22126b26715dc026ff0196bfe025718227119e364e5eb91",
           "from": "en",
-          "sourceSha256": "768b1637612aef9e9b0bb0ad4cb1939a64a69e5d4094e1519552fb2d13f38af8"
+          "sourceSha256": "67a38e9f5d16c59723502648fb209d16ba558cbed86128f0217af3b7694e699b"
         }
       }
     },

@@ -117,7 +117,8 @@ renderer가 적용합니다. **의도는 릴레이가 움직였다는 확인이 
 
 | 모듈 | 소유 범위 |
 | --- | --- |
-| API | LLM을 통한 작성, 설치 맥락, 소스 저장, 배포 오케스트레이션 |
+| Authoring | `.ghost.md` 작성과 수정 |
+| API | LLM 호출, 설치 맥락, 소스 저장, 배포 조율 |
 | 프런트엔드 | 상호작용과 시각화 |
 | Device 펌웨어 | 보드 매핑과 물리 I/O |
 
@@ -131,12 +132,16 @@ renderer가 적용합니다. **의도는 릴레이가 움직였다는 확인이 
 필요합니다. 튜토리얼은 macOS 또는 Linux에서 실행됩니다. 설정 중에 의존성을
 내려받을 수 있습니다.
 
-의존성을 설치하고 전체 호스트 검증을 실행합니다.
+컴파일러만 확인하려면 `npm ci --ignore-scripts` 후 `npm run test:compiler`를 실행합니다.
+전체 검사 `npm test`와 부분 검사 `npm run test:node` 모두 Python 3와 Git으로
+온라인에서 공용 빌드 번호를 발급받습니다. 발급이 허용된 경우에만 실행합니다.
+전체 검사에서는 Cargo가 오프라인으로 동작하므로 의존성을 미리 받습니다.
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -190,13 +195,15 @@ GhostFlow는 **1.0 이전** 단계입니다. 언어 참조는 구현된 의미�
   아티팩트는 투영본입니다. `.ghost.md` 문서 옆에 있는 과거 `.ghost` 파일은 실행되지
   않는 증거이며, 지원하는 소스 입력이 아닙니다.
 - **집중 검사.** `npm run test:compiler`는 WASM을 빌드하지 않고 컴파일러 동작을
-  확인합니다. `npm run test:node`는 이미 빌드된 WASM 아티팩트를 사용해 부분적인
+  확인합니다. `npm run test:node`는 `target/` 아래 로컬 WASM과 릴리스 실행 파일
+  `run`, `scan_tape`, `scenario_scan`이 필요하며 부분적인
   호스트 증거를 기록합니다. `npm run test:contract`는 통합 식별 정보와 증거 계약을
   확인합니다. 부분 검사는 `npm test`를 대신하지 않습니다.
 - **릴리스.** 릴리스 소비자는 정확한 소스, 바이트코드, 매니페스트 해시와
-  컴파일러/코어 리비전, 지원 프로필/ABI를 보존합니다. 이 체크아웃에는 이전 빌드
-  증거, 펌웨어, 라이브 모델 연결기, 현장 데이터, 비공개 채팅 기록이 들어 있지
-  않습니다.
+  컴파일러/코어 리비전, 지원 프로필/ABI를 보존합니다.
+  [resolveDevWasm](tools/resolve-dev-wasm.mjs)은 원격 `dev`의 같은 커밋에서
+  `artifacts/wasm/`의 `ghostflow_wasm.wasm`과 `build-identity.json`을 함께 읽습니다.
+  선택한 커밋과 제작 기록의 `sourceSHA`, 로컬 시험 결과를 구분합니다.
 
 </details>
 
