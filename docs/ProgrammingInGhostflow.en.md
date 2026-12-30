@@ -2,7 +2,7 @@
 
 **Note on the 2026-10-05 external-input revision.** Declarations that carry quality information now use `input`. Existing conditioning and explicit `Result` fault branches stay as policies written in the source. The earlier `sensor` excerpts are kept under `tests/fixtures/history/issue531/`. An imported source revision needs its own, separately verified source closure.
 
-Examples that used to read plain observations now declare `observed_*` producer channels and handle their `Result` explicitly. Some related rules apply throughout the book:
+An external `input` declared with type `T` is read as `Result<T, SensorFault>`. The example decides how to handle a fault. [E01](#ch01) requests lamp OFF with `recover(false)`. The examples that use `observed_*` channels and remember previous observations use the following policies:
 
 - `remembered_*` and `displayed_*` states initialize memory inside the source. Their initial values do not claim that the producer supplied a healthy `false` or zero.
 - An unknown observation keeps the memory that is already established. It cannot authorize a new guarded transition.
@@ -13,7 +13,7 @@ These are explicit, illustrative revisions. Retained healthy datasets keep their
 
 Write device behavior as code, then understand it by running it
 
-**Revised edition · English translation · based on the Language Reference**
+**Revised edition · English original · based on the Language Reference**
 
 ## Before you begin
 
@@ -61,13 +61,15 @@ This edition makes exactly these claims, and no more:
 
 It does not claim physical verification on any particular board, wiring harness, sensor, or actuator. Implementation scope and evidence are always defined by the current checkout's [Implementation](IMPLEMENTATION.md) document, [feature maturity and executable evidence](REFERENCE-FEATURE-STATUS.md), and the tests.
 
-The examples fall into these categories in the public reader catalog:
+In the web reader, open the **Example index** to see which examples this edition includes. Choose **Run example** to try one in the browser. The count at the top covers the entire catalog, including the shared resource example.
 
 | Examples | Where they are checked |
 |---|---|
-| E01–E33 except E11, PC-01–PC-10, tutorial/03–04 | Run in the reader once the browser capabilities they need are admitted. |
+| E01–E10, E12–E33, [E38](#hot-greenhouse-fan), `tutorial-03`, `tutorial-04` | Run in the browser with the inputs required by each example. |
+| `bound-resource-execution` | Try the [Chapter 4](#ch04) shared resource example with a virtual binding scoped to this page. It cannot control equipment. |
+| PC-01–PC-10 | The full reader includes ten PLC exercises. The Studio public edition omits their runners. Start with [E01](#ch01) and continue in [Chapter 3](#ch03). |
 | E11 | Not an executable control; it explains canonical notation. |
-| E34–E37 | Compile, but the current browser cabinet cannot admit `Int`, `DateTime`, and the new natural-event host facts, so they are checked in a separate host profile. |
+| E34–E37 | Compile and run in a [separate test host](../tests/programming-natural-examples.test.mjs): E34 counts scans (`Int`), E35 compares instants (`DateTime`), and E36 and E37 use solar and tidal events. |
 | `station-rules` | A policy grammar that runs on a separate host. |
 | E90–E102 | Check the expected diagnostics, not successful execution. |
 
@@ -75,7 +77,7 @@ These categories tell you **where you can see which evidence**. They do not rank
 
 ### How to read the examples
 
-**Run each example on its own.** Every `ghost` example is an independent program. Do not join all of the book's examples into one file and run them together.
+**Run one complete example at a time.** A `ghost` block can be part of a longer program, a notation example or an intentional error. Keep the blocks of one program together, and keep unrelated examples in separate files.
 
 **The explanations are part of the program document.** A real program is written as a `.ghost.md` document. If one program's code is split across several top-level `ghost` blocks, read those blocks from top to bottom as one control program. The paragraphs between the blocks, including the reasons why the program should behave a certain way, stay in the source document too.
 
@@ -89,10 +91,10 @@ The [example execution check](../tests/programming-book-simulation.test.mjs) com
 
 Examples need different inputs and execution environments, so their checks vary:
 
-- Controls from E01–E33 except E11 are checked in the execution profile that the public reader selects.
+- For E01–E10, E12–E33 and E38, compare the inputs and outputs in the browser with the checks for that example.
 - E02 and E08 receive configuration results (`Result`) and context facts. E09 receives civil schedule facts, that is, schedule information based on the calendar and clock time.
 - E10, E14, and tutorial/03 receive sensor samples and the capabilities they need.
-- PC-01–PC-10 and tutorial/03–04 also run in the browser when the capabilities they need are admitted.
+- `tutorial-03` and `tutorial-04` appear in the index. In the full reader, PC-01 uses E01, and PC-02–PC-10 follow the examples in Chapter 3.
 - E34–E37 and `station-rules` use the separate host profiles described above.
 
 General input and state examples check the logical results of the shared Rust core. The browser reader shows the same meaning through a WASM path. Both paths observe inputs, state, requested/safe intent, and diagnostics. Neither path establishes a physical device effect.
@@ -105,7 +107,7 @@ To run the example check yourself, you need the Node dependencies and native/WAS
 
 The compiler check in `tests/docs-runnable-examples.test.mjs` runs without building the runtime.
 
-Chapter 14 contains E16–E22, which cover temperature and climate sensors. Chapter 15 and the advanced examples E23–E37 go deeper into physical quantities, observation, exact counts, and natural time. The evidence for control calculations and import packages is split across `tests/programming-book-simulation.test.mjs`, `tests/programming-climate.test.mjs`, and `tests/programming-book-import-package.test.mjs`.
+[Chapter 14](#ch14) covers E16–E22 and [E38](#hot-greenhouse-fan). In E38 the fan request turns on above 29°C and off below 27°C. At either threshold a valid reading preserves the previous state. See the [climate checks](../tests/programming-climate.test.mjs) and [import checks](../tests/programming-book-import-package.test.mjs). For E23–E37, see [Chapter 15](#ch15) for E33 and [Appendix D](#appendix-d) for the other examples.
 
 All of these steps check program logic and calculations. Whether real sensors and devices behave as intended must be verified separately.
 

@@ -8,6 +8,27 @@ const faq = fs.readFileSync(new URL('../docs/language_faq.md', import.meta.url),
 const programming = fs.readFileSync(new URL('../docs/ProgrammingInGhostflow.md', import.meta.url), 'utf8');
 const programmingEnglish = fs.readFileSync(new URL('../docs/ProgrammingInGhostflow.en.md', import.meta.url), 'utf8');
 
+test('each book introduction links to available evidence and accounts for every numbered example once', () => {
+  for (const suffix of ['', '.en', '.es', '.ja', '.zh']) {
+    const file = new URL(`../docs/ProgrammingInGhostflow${suffix}.md`, import.meta.url);
+    const book = fs.readFileSync(file, 'utf8');
+    const intro = book.slice(0, book.indexOf('<a id="ch01">'));
+    for (const [, href] of intro.matchAll(/\]\(([^)]+)\)/g)) {
+      if (href.startsWith('#')) assert.ok(book.includes(`<a id="${href.slice(1)}">`), `${file}: ${href}`);
+      else if (!/^[a-z]+:/i.test(href)) assert.ok(fs.existsSync(new URL(href, file)), `${file}: ${href}`);
+    }
+    const rows = [...intro.matchAll(/^\| ([^|]+) \|/gm)].map(match => match[1]).join(' ');
+    const listed = [...rows.matchAll(/\bE(\d+)(?:–E(\d+))?/g)].flatMap(([, first, last = first]) =>
+      Array.from({ length: Number(last) - Number(first) + 1 }, (_, i) => Number(first) + i));
+    const headings = [...book.matchAll(/^### E(\d+) —/gm)].map(match => Number(match[1]));
+    assert.ok(headings.length > 0);
+    assert.deepEqual(listed.sort(), headings.sort(), file.href);
+    for (const id of ['bound-resource-execution', 'tutorial-03', 'tutorial-04', 'station-rules', 'PC-01–PC-10']) {
+      assert.ok(rows.includes(id), `${file}: ${id}`);
+    }
+  }
+});
+
 test('bilingual Reference 4.9 continuous resource example compiles as identical canonical source', () => {
   const examples = ['04-sensors-constraints-control.md', '04-sensors-constraints-control.en.md'].map(file => {
     const document = fs.readFileSync(new URL(`../docs/reference/${file}`, import.meta.url), 'utf8');

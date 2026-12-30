@@ -2283,31 +2283,31 @@
       "files": {
         "en": {
           "path": "docs/ProgrammingInGhostflow.en.md",
-          "sha256": "ceca65a3bb59dba648588fa87ae194409968f32082768fb9bd96e9cd079e1016"
+          "sha256": "2b67049bbbde96df766606519517804f39ea4114491acdb6036c3a4b3c40c3b5"
         },
         "ko": {
           "path": "docs/ProgrammingInGhostflow.md",
-          "sha256": "bd577be86b2ba8fa5e1a20b1b37f28d761ea080ef8bbf27edf96f0c78cb66c43",
+          "sha256": "dbcae37fdb6ca30923938a73190ec2543dcfca0e9da99e38f7ce60f70fdace69",
           "from": "en",
-          "sourceSha256": "ceca65a3bb59dba648588fa87ae194409968f32082768fb9bd96e9cd079e1016"
+          "sourceSha256": "2b67049bbbde96df766606519517804f39ea4114491acdb6036c3a4b3c40c3b5"
         },
         "zh": {
           "path": "docs/ProgrammingInGhostflow.zh.md",
-          "sha256": "cebb280d636341af27b0a72e0a30d6017934dc62c0ed9416466e1897e700c1ee",
+          "sha256": "353b196d7739eac43e3cded65ffdd927870bdb75f0fc8342a0c11f317959a2ce",
           "from": "en",
-          "sourceSha256": "ceca65a3bb59dba648588fa87ae194409968f32082768fb9bd96e9cd079e1016"
+          "sourceSha256": "2b67049bbbde96df766606519517804f39ea4114491acdb6036c3a4b3c40c3b5"
         },
         "es": {
           "path": "docs/ProgrammingInGhostflow.es.md",
-          "sha256": "10a5464e0ba6e27022433d7db1c9758c0af0f250018ff980da36fbb8bae5542e",
+          "sha256": "b2f227ae884f671cf2b6fd5694c2510a53a9176f244f338058d915a94e05f292",
           "from": "en",
-          "sourceSha256": "ceca65a3bb59dba648588fa87ae194409968f32082768fb9bd96e9cd079e1016"
+          "sourceSha256": "2b67049bbbde96df766606519517804f39ea4114491acdb6036c3a4b3c40c3b5"
         },
         "ja": {
           "path": "docs/ProgrammingInGhostflow.ja.md",
-          "sha256": "b10e56d14e16508760a43f9b6ad7bdf55e8746306247fe66e6b64ffaa8678d02",
+          "sha256": "a325c1f7899847c2ae1b59c3d4a19e703dd1d56c17d2d447c2cfa8b374df785e",
           "from": "en",
-          "sourceSha256": "ceca65a3bb59dba648588fa87ae194409968f32082768fb9bd96e9cd079e1016"
+          "sourceSha256": "2b67049bbbde96df766606519517804f39ea4114491acdb6036c3a4b3c40c3b5"
         }
       }
     },

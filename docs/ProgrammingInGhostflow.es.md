@@ -5,7 +5,7 @@
 
 **Nota sobre la revisión de entradas externas del 2026-10-05.** Las declaraciones que llevan información de calidad ahora usan `input`. El acondicionamiento existente y las ramas explícitas de fallo de `Result` se mantienen como políticas escritas en la fuente. Los fragmentos anteriores con `sensor` se conservan en `tests/fixtures/history/issue531/`. Una revisión de fuente importada necesita su propia clausura de fuentes (source closure), verificada por separado.
 
-Los ejemplos que antes leían observaciones simples ahora declaran canales productores `observed_*` y manejan su `Result` de forma explícita. Algunas reglas relacionadas se aplican en todo el libro:
+Al leer una entrada externa `input` declarada con el tipo `T`, se obtiene `Result<T, SensorFault>`. Cada ejemplo define cómo tratar los fallos. [E01](#ch01) solicita apagar la lámpara mediante `recover(false)`. Los ejemplos que usan canales `observed_*` y recuerdan observaciones anteriores siguen estas políticas:
 
 - Los estados `remembered_*` y `displayed_*` inicializan la memoria dentro de la fuente. Sus valores iniciales no afirman que el productor haya entregado un `false` o un cero sanos.
 - Una observación desconocida conserva la memoria ya establecida. No puede autorizar una nueva transición protegida.
@@ -62,15 +62,17 @@ Esta edición afirma exactamente lo siguiente, y nada más:
 - qué comprueban el compilador actual y las rutas de ejecución lógica;
 - qué ejercicios puede abrir el lector público.
 
-No afirma ninguna verificación física en una placa, un mazo de cableado, un sensor o un actuador concretos. El alcance de la implementación y la evidencia se definen siempre en el documento [Implementación](IMPLEMENTATION.es.md) del checkout actual, en la [madurez de las funcionalidades y la evidencia ejecutable](REFERENCE-FEATURE-STATUS.es.md) y en las pruebas.
+No afirma ninguna verificación física en una placa, un mazo de cableado, un sensor o un actuador concretos. El alcance de la implementación y la evidencia se definen siempre en el documento [Implementación](IMPLEMENTATION.es.md) del checkout actual, en la [madurez de las funcionalidades y la evidencia ejecutable (en inglés)](REFERENCE-FEATURE-STATUS.md) y en las pruebas.
 
-Los ejemplos se clasifican así en el catálogo del lector público:
+Abra el **índice de ejemplos** del lector web para ver los ejemplos de esta edición. Seleccione **Run example** para probar uno en el navegador. La cifra que aparece arriba incluye todos los ejemplos ejecutables del libro, también el de recursos compartidos.
 
 | Ejemplos | Dónde se comprueban |
 |---|---|
-| E01–E33 excepto E11, PC-01–PC-10, tutorial/03–04 | Se ejecutan en el lector una vez admitidas las capacidades del navegador que necesitan. |
+| E01–E10, E12–E33, [E38](#hot-greenhouse-fan), `tutorial-03`, `tutorial-04` | Se ejecutan en el navegador con las entradas que requiere cada ejemplo. |
+| `bound-resource-execution` | Pruebe el ejemplo de recursos compartidos del [capítulo 4](#ch04) con una vinculación virtual limitada a esta página. No puede controlar equipos reales. |
+| PC-01–PC-10 | La edición completa incluye diez ejercicios de PLC. La edición pública de Studio omite sus botones de ejecución. Empiece por [E01](#ch01) y continúe en el [capítulo 3](#ch03). |
 | E11 | No es un control ejecutable; explica la notación canónica. |
-| E34–E37 | Compilan, pero el gabinete actual del navegador no puede admitir `Int`, `DateTime` ni los nuevos hechos de host sobre eventos naturales, así que se comprueban en un perfil de host aparte. |
+| E34–E37 | Se compilan y ejecutan en un [entorno de prueba aparte](../tests/programming-natural-examples.test.mjs). E34 cuenta ciclos de evaluación (`Int`), E35 compara instantes (`DateTime`) y E36 y E37 usan eventos de salida del sol y de marea, respectivamente. |
 | `station-rules` | Una gramática de políticas que se ejecuta en un host aparte. |
 | E90–E102 | Comprueban los diagnósticos esperados, no una ejecución correcta. |
 
@@ -78,7 +80,7 @@ Estas categorías le indican **dónde puede ver qué evidencia**. No clasifican 
 
 ### Cómo leer los ejemplos
 
-**Ejecute cada ejemplo por separado.** Cada ejemplo `ghost` es un programa independiente. No junte todos los ejemplos del libro en un solo archivo para ejecutarlos a la vez.
+**Ejecute un ejemplo completo a la vez.** Un bloque `ghost` puede formar parte de un programa más largo, explicar una notación o mostrar un error deliberado. Mantenga juntos los bloques de un mismo programa y guarde los ejemplos independientes en archivos separados.
 
 **Las explicaciones forman parte del documento del programa.** Un programa real se escribe como un documento `.ghost.md`. Si el código de un programa está repartido en varios bloques `ghost` de nivel superior, lea esos bloques de arriba abajo como un único programa de control. Los párrafos entre los bloques, incluidas las razones por las que el programa debe comportarse de cierta manera, también permanecen en el documento fuente.
 
@@ -92,10 +94,10 @@ La [comprobación de ejecución de ejemplos](../tests/programming-book-simulatio
 
 Los ejemplos necesitan entradas y entornos de ejecución distintos, así que sus comprobaciones varían:
 
-- Los controles de E01–E33 excepto E11 se comprueban en el perfil de ejecución que selecciona el lector público.
+- Para E01–E10, E12–E33 y E38, compare las entradas y salidas del navegador con las comprobaciones de cada ejemplo.
 - E02 y E08 reciben resultados de configuración (`Result`) y hechos de contexto. E09 recibe hechos de programación civil, es decir, información de programación basada en el calendario y la hora del reloj.
 - E10, E14 y tutorial/03 reciben muestras de sensores y las capacidades que necesitan.
-- PC-01–PC-10 y tutorial/03–04 también se ejecutan en el navegador cuando se admiten las capacidades que necesitan.
+- El índice incluye `tutorial-03` y `tutorial-04`. En la edición completa, PC-01 usa E01 y PC-02–PC-10 siguen los ejemplos del capítulo 3.
 - E34–E37 y `station-rules` usan los perfiles de host aparte descritos arriba.
 
 Los ejemplos generales de entradas y estado comprueban los resultados lógicos del núcleo Rust compartido. El lector del navegador muestra el mismo significado a través de una ruta WASM. Ambas rutas observan las entradas, el estado, la intención solicitada/segura y los diagnósticos. Ninguna de las dos establece un efecto físico en un dispositivo.
@@ -108,7 +110,7 @@ Para ejecutar usted mismo la comprobación de ejemplos, necesita las dependencia
 
 La comprobación del compilador en `tests/docs-runnable-examples.test.mjs` se ejecuta sin compilar el runtime.
 
-El Capítulo 14 contiene E16–E22, que tratan sensores de temperatura y de clima. El Capítulo 15 y los ejemplos avanzados E23–E37 profundizan en magnitudes físicas, observación, conteos exactos y tiempo natural. La evidencia de los cálculos de control y de los paquetes de importación se reparte entre `tests/programming-book-simulation.test.mjs`, `tests/programming-climate.test.mjs` y `tests/programming-book-import-package.test.mjs`.
+El [capítulo 14](#ch14) incluye E16–E22 y [E38](#hot-greenhouse-fan). E38 solicita encender el ventilador por encima de 29°C y apagarlo por debajo de 27°C. Si una lectura válida coincide con uno de los umbrales, se conserva el estado anterior. Consulte las [pruebas de clima](../tests/programming-climate.test.mjs) y las [pruebas de importación](../tests/programming-book-import-package.test.mjs). De E23–E37, encontrará E33 en el [capítulo 15](#ch15) y el resto en el [apéndice D](#appendix-d).
 
 Todos estos pasos comprueban la lógica y los cálculos del programa. Si los sensores y dispositivos reales se comportan como se pretende debe verificarse por separado.
 
