@@ -5,9 +5,9 @@
       "id": "PC-01",
       "source": {
         "canonicalPath": "docs/ProgrammingInGhostflow.md",
-        "canonicalSha256": "bd577be86b2ba8fa5e1a20b1b37f28d761ea080ef8bbf27edf96f0c78cb66c43",
+        "canonicalSha256": "dbcae37fdb6ca30923938a73190ec2543dcfca0e9da99e38f7ce60f70fdace69",
         "executablePath": "examples/curriculum/generated/pc-01-e01.generated.ghost.md",
-        "executableSha256": "e4377d03c919500d969e9919e83d82c70debd3beaa8be0408f6de9db9729a9ef"
+        "executableSha256": "72ee5cf5637948f91685c26706a541134d4752454e20e1527a8ae36cf931fe2d"
       },
       "inputs": [
         "switch_on"
