@@ -51,8 +51,9 @@ pub struct ScanDriver {
     next_scan_id: Option<u64>,
     last_time_ms: Option<u64>,
     restart: Option<RestartState>,
-    stage_accounting: Option<crate::stage_accounting::StageAccounting>,
-    alarms: Option<crate::alarm_stream::AlarmStream>,
+    // Optional streams allocate once at activation, never for a plain driver.
+    stage_accounting: Option<Box<crate::stage_accounting::StageAccounting>>,
+    alarms: Option<Box<crate::alarm_stream::AlarmStream>>,
 }
 
 struct RestartState {
@@ -154,11 +155,8 @@ impl ScanDriver {
             .module
             .as_ref()
             .ok_or_else(|| Error::new("no module installed"))?;
-        self.alarms = Some(crate::alarm_stream::AlarmStream::activate(
-            module,
-            packet,
-            expected_sha256,
-        )?);
+        let alarms = crate::alarm_stream::AlarmStream::activate(module, packet, expected_sha256)?;
+        self.alarms = Some(Box::new(alarms));
         Ok(())
     }
 
@@ -180,9 +178,8 @@ impl ScanDriver {
             .module
             .as_ref()
             .ok_or_else(|| Error::new("no module installed"))?;
-        self.stage_accounting = Some(crate::stage_accounting::StageAccounting::activate(
-            module, binding,
-        )?);
+        let accounting = crate::stage_accounting::StageAccounting::activate(module, binding)?;
+        self.stage_accounting = Some(Box::new(accounting));
         Ok(())
     }
 

@@ -565,7 +565,8 @@ impl crate::Runtime {
             .ok_or_else(|| invalid("missing module"))?;
         let mut target = self
             .context_runtime
-            .clone()
+            .as_deref()
+            .cloned()
             .ok_or_else(|| invalid("no context"))?;
         let n = target.configs.len();
         if self.next_tick != 1 || target.restored_once || !target.sequential_operator
@@ -596,7 +597,8 @@ impl crate::Runtime {
             .ok_or_else(|| invalid("missing old context"))?;
         let mut to = self
             .context_runtime
-            .clone()
+            .as_deref()
+            .cloned()
             .ok_or_else(|| invalid("missing new context"))?;
         let module = self
             .module

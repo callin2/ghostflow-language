@@ -2339,7 +2339,7 @@ fn pid_reads_staged_config_result_and_rolls_back_with_failed_vm() {
         field("measure_ok", Value::Bool(true)),
         field("safe_max", Value::Number(80.0)),
     ]);
-    program.objective = Some(objective_vm::ObjectiveDescriptor {
+    program.objective = Some(Box::new(objective_vm::ObjectiveDescriptor {
         name: "temperature".into(),
         output: "vent".into(),
         measure_input: 6,
@@ -2358,7 +2358,7 @@ fn pid_reads_staged_config_result_and_rolls_back_with_failed_vm() {
             output_max_percent: 80.0,
             restart_percent: 0.0,
         },
-    });
+    }));
     let mut runtime = Runtime::new(8);
     runtime.install(program, false);
     runtime

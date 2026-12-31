@@ -206,9 +206,9 @@ pub struct Module {
     temporal: Option<temporal_vm::TemporalRequirements>,
     schedules: Option<schedule_vm::ScheduleRequirements>,
     true_fors: Option<true_for_vm::TrueForRequirements>,
-    objective: Option<objective_vm::ObjectiveDescriptor>,
-    resource_policy: Option<resource_constraints::Plan>,
-    continuous_resource: Option<continuous_resource::ContinuousResourcePlan>,
+    objective: Option<Box<objective_vm::ObjectiveDescriptor>>,
+    resource_policy: Option<Box<resource_constraints::Plan>>,
+    continuous_resource: Option<Box<continuous_resource::ContinuousResourcePlan>>,
     lifecycle: Option<LifecycleDescriptor>,
 }
 
@@ -327,7 +327,7 @@ impl Module {
             if !reader.finished() {
                 return Err(Error::new("trailing continuous wrapper bytes"));
             }
-            module.continuous_resource = Some(plan);
+            module.continuous_resource = Some(Box::new(plan));
             module.format_version = 25;
             module.fingerprint = fingerprint;
             module.bytecode_sha256 = bytecode_sha256;
@@ -349,7 +349,7 @@ impl Module {
             if !reader.finished() {
                 return Err(Error::new("trailing resource wrapper bytes"));
             }
-            module.resource_policy = Some(plan);
+            module.resource_policy = Some(Box::new(plan));
             module.format_version = 17;
             module.fingerprint = fingerprint;
             module.bytecode_sha256 = bytecode_sha256;
@@ -1066,7 +1066,7 @@ impl Module {
                     "objective target must bind a Temperature config Result",
                 ));
             }
-            Some(descriptor)
+            Some(Box::new(descriptor))
         } else {
             None
         };
@@ -1259,7 +1259,7 @@ impl Module {
     }
 
     pub fn objective_requirements(&self) -> Option<&objective_vm::ObjectiveDescriptor> {
-        self.objective.as_ref()
+        self.objective.as_deref()
     }
 }
 
@@ -1384,9 +1384,10 @@ pub struct Runtime {
     temporal: Option<temporal_runtime::TemporalRuntime>,
     true_for_runtime: Option<true_for_runtime::TrueForRuntime>,
     solar_runtime: Option<solar_runtime::SolarRuntime>,
-    context_runtime: Option<context_runtime::ContextRuntime>,
-    objective_runtime: Option<controller::Pid>,
-    resource_guard: Option<resource_constraints::Guard>,
+    // Allocate large optional engines once, only for modules that activate them.
+    context_runtime: Option<Box<context_runtime::ContextRuntime>>,
+    objective_runtime: Option<Box<controller::Pid>>,
+    resource_guard: Option<Box<resource_constraints::Guard>>,
     resource_lease: Option<resource_constraints::Lease>,
 }
 
@@ -1612,7 +1613,7 @@ impl Runtime {
             .ok_or_else(|| Error::new("not a bound resource module"))?;
         let (guard, lease) = plan.activate(bytes, registry)?;
         self.activate_inner()?;
-        self.resource_guard = Some(guard);
+        self.resource_guard = Some(Box::new(guard));
         self.resource_lease = Some(lease);
         Ok(())
     }
@@ -1637,7 +1638,7 @@ impl Runtime {
             }) {
                 return Err(Error::new("objective requires numeric actuator capability"));
             }
-            self.objective_runtime = Some(controller::Pid::new(objective.config)?);
+            self.objective_runtime = Some(Box::new(controller::Pid::new(objective.config)?));
         }
         self.active_strategy = Some(selected);
         Ok(())
@@ -1721,8 +1722,8 @@ impl Runtime {
                 controller::Pid::new(objective.config)
             })
             .transpose()?;
-        self.objective_runtime = objective_runtime;
-        self.context_runtime = Some(runtime);
+        self.objective_runtime = objective_runtime.map(Box::new);
+        self.context_runtime = Some(Box::new(runtime));
         self.active_strategy = Some(selected);
         Ok(())
     }
@@ -1758,12 +1759,12 @@ impl Runtime {
             .schedules
             .as_ref()
             .ok_or_else(|| Error::new("no UTC Daily context requirements"))?;
-        let staged = self
+        let runtime = self
             .context_runtime
-            .as_ref()
-            .ok_or_else(|| Error::new("no context runtime"))?
-            .stage_daily_paused(&requirements.strategies[selected].schedules, clock)?;
-        self.context_runtime = Some(staged);
+            .as_deref_mut()
+            .ok_or_else(|| Error::new("no context runtime"))?;
+        *runtime =
+            runtime.stage_daily_paused(&requirements.strategies[selected].schedules, clock)?;
         Ok(())
     }
 
@@ -1851,16 +1852,15 @@ impl Runtime {
             .schedules
             .as_ref()
             .ok_or_else(|| Error::new("no context requirements"))?;
-        let restored = self
+        let runtime = self
             .context_runtime
-            .as_ref()
-            .ok_or_else(|| Error::new("no context runtime"))?
-            .restored(
-                &requirements.strategies[selected].schedules,
-                module.fingerprint,
-                bytes,
-            )?;
-        self.context_runtime = Some(restored);
+            .as_deref_mut()
+            .ok_or_else(|| Error::new("no context runtime"))?;
+        *runtime = runtime.restored(
+            &requirements.strategies[selected].schedules,
+            module.fingerprint,
+            bytes,
+        )?;
         Ok(())
     }
     /// Export bounded durable Solar terminal identities for the exact Program.
@@ -2711,8 +2711,7 @@ impl Runtime {
         let (mut name, inputs, before, after) = if self.journal.len() == self.journal_capacity {
             let old = self.journal.pop_front().expect("full nonempty journal");
             // A retained journal may include a different strategy or module.
-            // Keep only this strategy's buffer, including normal Vec growth
-            // for non-temporal programs with dynamically sized traces.
+            // Keep only this strategy's buffer for the next evaluation.
             if old.module_fingerprint == m.fingerprint && old.strategy == strategy.name {
                 self.scratch.results = old.result_trace;
                 self.scratch.results.clear();
@@ -2771,11 +2770,14 @@ impl Runtime {
                 .commit(stage);
         }
         if let Some(stage) = context_stage {
-            self.context_runtime = Some(stage.runtime);
+            *self
+                .context_runtime
+                .as_deref_mut()
+                .expect("context runtime") = stage.runtime;
         }
         self.next_tick = next_tick;
         if let Some(stage) = resource_stage {
-            self.resource_guard = Some(stage);
+            *self.resource_guard.as_deref_mut().expect("resource guard") = stage;
         }
         self.last_time_ms = clock.or(self.last_time_ms);
         self.state.copy_from_slice(next);
@@ -3898,6 +3900,19 @@ struct ResultTraceBuffer {
     bound: usize,
 }
 
+impl ResultTraceBuffer {
+    // The journal and the next tick may both retain a high-water mark.
+    // Limit geometric growth to 50% beyond the small initial allocations,
+    // and never request more slots than the verified instruction count.
+    // Temporal programs reserve their full budget before evaluation.
+    #[cold]
+    fn grow(&mut self) {
+        let used = self.events.len();
+        let extra = (used / 2).max(4).min(self.bound - used);
+        self.events.reserve_exact(extra);
+    }
+}
+
 #[cfg(test)]
 fn eval_expression(
     code: &[u8],
@@ -4192,6 +4207,9 @@ fn eval_expression_with_witnesses(
                 }
                 if site == 0 || stack.len == 0 || trace.events.len() >= trace.bound {
                     return Err(Error::new("Result trace instruction bound exceeded"));
+                }
+                if trace.events.len() == trace.events.capacity() {
+                    trace.grow();
                 }
                 trace.events.push(ResultTraceEvent {
                     site,
@@ -5518,5 +5536,47 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn long_result_traces_reuse_storage_without_overwriting_the_last_commit_on_error() {
+        let mut module = int_atomicity_module(12, 28);
+        module.format_version = 3;
+        let strategy = &mut module.strategies[0];
+        let expression = &mut strategy.transitions[0].expression;
+        for site in 1..=97_u32 {
+            expression.push(2);
+            expression.extend(3_f64.to_le_bytes());
+            expression.push(2);
+            expression.extend(f64::from(site + 100).to_le_bytes());
+            expression.push(56);
+            expression.extend(site.to_le_bytes());
+        }
+        strategy.result_trace_bound = expression_metadata(expression).unwrap().1;
+        let mut runtime = Runtime::new(1);
+        runtime.install(module, false);
+        runtime.activate().unwrap();
+        for rhs in [3, 2, 1] {
+            runtime.set_input("rhs", Value::Int(rhs)).unwrap();
+            let trace = &runtime.tick().unwrap().result_trace;
+            assert_eq!(trace.len(), 97);
+            assert!(trace.capacity() <= 97);
+            for (index, event) in trace.iter().enumerate() {
+                let site = index as u32 + 1;
+                assert_eq!(
+                    (event.site, event.choice, event.origin),
+                    (site, 3, site + 100)
+                );
+            }
+        }
+        let before = runtime.journal().back().unwrap().to_json();
+        runtime.set_input("rhs", Value::Int(0)).unwrap();
+        assert_eq!(
+            runtime.tick().unwrap_err().message(),
+            "integer-division-by-zero"
+        );
+        assert_eq!(runtime.journal().back().unwrap().to_json(), before);
+        runtime.set_input("rhs", Value::Int(1)).unwrap();
+        assert_eq!(runtime.tick().unwrap().result_trace.len(), 97);
     }
 }
