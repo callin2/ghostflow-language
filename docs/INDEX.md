@@ -147,11 +147,21 @@ For first and last recorded Git commit dates, run `node <skill>/scripts/docs-ind
 | [docs/FAILURE-REDUCTION.ko.md](FAILURE-REDUCTION.ko.md) | 제한된 실패 축소 | md |
 | [docs/FAILURE-REDUCTION.md](FAILURE-REDUCTION.md) | Bounded failure reduction | md |
 | [docs/FAILURE-REDUCTION.zh.md](FAILURE-REDUCTION.zh.md) | 有界失败约简 | md |
+| [docs/FINITE-MODELS.ko.md](FINITE-MODELS.ko.md) | 유한 제어 모델 검사 | md |
+| [docs/FINITE-MODELS.md](FINITE-MODELS.md) | Checking finite control models | md |
 | [docs/FRAMED-CONTROL-HOST.es.md](FRAMED-CONTROL-HOST.es.md) | Adopción de ControlRuntime enmarcado (D6) | md |
 | [docs/FRAMED-CONTROL-HOST.ja.md](FRAMED-CONTROL-HOST.ja.md) | フレーム化ControlRuntimeの採用（D6） | md |
 | [docs/FRAMED-CONTROL-HOST.ko.md](FRAMED-CONTROL-HOST.ko.md) | Framed ControlRuntime 도입 (D6) | md |
 | [docs/FRAMED-CONTROL-HOST.md](FRAMED-CONTROL-HOST.md) | Framed ControlRuntime adoption (D6) | md |
 | [docs/FRAMED-CONTROL-HOST.zh.md](FRAMED-CONTROL-HOST.zh.md) | Framed ControlRuntime 的采用（D6） | md |
+| [docs/GFB30-BOOL-PROOF.ko.md](GFB30-BOOL-PROOF.ko.md) | GFB30 Bool 변환 검증 | md |
+| [docs/GFB30-BOOL-PROOF.md](GFB30-BOOL-PROOF.md) | GFB30 Bool translation validation | md |
+| [docs/GFB30-ELAPSED-PROOF.ko.md](GFB30-ELAPSED-PROOF.ko.md) | GFB30 경과 시간 비교 증명 | md |
+| [docs/GFB30-ELAPSED-PROOF.md](GFB30-ELAPSED-PROOF.md) | GFB30 elapsed comparison proof | md |
+| [docs/GFB30-IRRIGATION-PROOF.ko.md](GFB30-IRRIGATION-PROOF.ko.md) | GFB30 관수 증명 | md |
+| [docs/GFB30-IRRIGATION-PROOF.md](GFB30-IRRIGATION-PROOF.md) | GFB30 irrigation proof | md |
+| [docs/GFB30-SAFETY-PROOF.ko.md](GFB30-SAFETY-PROOF.ko.md) | GFB30 Bool 출력 안전성 | md |
+| [docs/GFB30-SAFETY-PROOF.md](GFB30-SAFETY-PROOF.md) | GFB30 Bool output safety | md |
 | [docs/GFB5-SCHEDULE-PRELUDE.es.md](GFB5-SCHEDULE-PRELUDE.es.md) | Preludio de programaciones GFB5 | md |
 | [docs/GFB5-SCHEDULE-PRELUDE.ja.md](GFB5-SCHEDULE-PRELUDE.ja.md) | GFB5のスケジュールプレリュード | md |
 | [docs/GFB5-SCHEDULE-PRELUDE.ko.md](GFB5-SCHEDULE-PRELUDE.ko.md) | GFB5 예약 prelude | md |
@@ -162,6 +172,8 @@ For first and last recorded Git commit dates, run `node <skill>/scripts/docs-ind
 | [docs/GHOST-TIMELINE.ko.md](GHOST-TIMELINE.ko.md) | 제한된 live timeline과 ghost 되감기 | md |
 | [docs/GHOST-TIMELINE.md](GHOST-TIMELINE.md) | Bounded live timeline and ghost rewind | md |
 | [docs/GHOST-TIMELINE.zh.md](GHOST-TIMELINE.zh.md) | 有界实时时间线与 ghost 倒带 | md |
+| [docs/GHOSTVERIFY.ko.md](GHOSTVERIFY.ko.md) | GhostVerify로 GFB30 제어 프로그램 검사하기 | md |
+| [docs/GHOSTVERIFY.md](GHOSTVERIFY.md) | GhostVerify: checking a GFB30 control | md |
 | [docs/HARDWARE-FRONT-MATTER.es.md](HARDWARE-FRONT-MATTER.es.md) | Declaraciones de hardware en la fuente canónica | md |
 | [docs/HARDWARE-FRONT-MATTER.ja.md](HARDWARE-FRONT-MATTER.ja.md) | 正準ソースにおけるハードウェア宣言 | md |
 | [docs/HARDWARE-FRONT-MATTER.ko.md](HARDWARE-FRONT-MATTER.ko.md) | 정본 소스의 하드웨어 선언 | md |
@@ -3481,4 +3493,4 @@ For first and last recorded Git commit dates, run `node <skill>/scripts/docs-ind
 | [docs/research/GF-COMPOSE-R9-ACCEPTANCE.md](research/GF-COMPOSE-R9-ACCEPTANCE.md) | GF-COMPOSE R9: acceptance and implementation handoff | md |
 | [docs/research/GF-COMPOSE-R9-ACCEPTANCE.zh.md](research/GF-COMPOSE-R9-ACCEPTANCE.zh.md) | GF-COMPOSE R9：验收与实现交接 | md |
 
-2737 documents.
+2749 documents.

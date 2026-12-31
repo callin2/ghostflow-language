@@ -15,10 +15,14 @@ const expectedSuites = [
   ['elapsed-epoch-validation', 'elapsed-epoch-validation'],
   ['elapsed-clock-bounds', 'elapsed-clock-bounds'],
   ['elapsed-duration-output', 'elapsed-duration-output'],
+  ['gfb30-profiles', 'gfb30-profiles'],
 ];
+const profilePaths = ['bool', 'elapsed', 'irrigation', 'safety'].map(name => `gfb30-${name}`);
+const profileTests = [...profilePaths.map(name => `tests/${name}-proof.test.mjs`), 'tests/verification-proof.test.mjs'];
 const expectedPaths = [
   '.github/workflows/lean-proof.yml',
   ...expectedSuites.map(([verifier]) => `experiments/${verifier}/**`),
+  ...profilePaths.map(name => `experiments/${name}/**`),
   'experiments/lean-outcome.mjs',
   'tests/bool-translation-validation.test.mjs',
   'tests/bool-generated-certificates.test.mjs',
@@ -29,6 +33,7 @@ const expectedPaths = [
   'tests/elapsed-epoch-validation.test.mjs',
   'tests/elapsed-clock-bounds.test.mjs',
   'tests/elapsed-duration-output.test.mjs',
+  ...profileTests,
   'tests/lean-outcome.test.mjs',
   'tests/lean-proof-workflow.test.mjs',
   'tools/**',
@@ -39,7 +44,7 @@ const expectedPaths = [
 const checkoutSha = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}";
 const bridgeTests = 'node --test tests/bool-translation-validation.test.mjs tests/bool-generated-certificates.test.mjs tests/bool-sensor-validation.test.mjs tests/bool-sensor-state-validation.test.mjs tests/int32-codec-validation.test.mjs tests/lean-outcome.test.mjs tests/two-sensor-provenance.test.mjs tests/elapsed-epoch-validation.test.mjs tests/elapsed-clock-bounds.test.mjs tests/elapsed-duration-output.test.mjs tests/lean-proof-workflow.test.mjs';
 
-test('Lean proof workflow preserves routing and runs eight isolated bounded suites', () => {
+test('Lean proof workflow preserves routing and runs nine isolated bounded suites', () => {
   assert.deepEqual(workflow.on.pull_request.paths, expectedPaths);
   assert.deepEqual(workflow.on.push.branches, ['main', 'dev']);
   assert.deepEqual(workflow.on.push.paths, expectedPaths);
@@ -72,7 +77,7 @@ test('Lean proof workflow preserves routing and runs eight isolated bounded suit
   assert.ok(lean.run.includes('leanprover/lean4:v4.19.0'));
   assert.ok(lean.run.includes('build/${{ matrix.evidence_dir }}/lean-install.log'));
   const bridge = matrix.steps.find(step => step.name === 'Check proof bridge tests');
-  assert.ok(bridge.run.includes(bridgeTests));
+  assert.ok(bridge.run.includes(`${bridgeTests} ${profileTests.join(' ')}`));
   const verifier = matrix.steps.find(step => step.name === 'Check suite with Lean kernel');
   assert.ok(verifier.run.includes('node "experiments/${{ matrix.verifier }}/verify.mjs"'));
   assert.ok(verifier.run.includes('--evidence-dir "build/${{ matrix.evidence_dir }}"'));

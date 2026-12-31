@@ -7,15 +7,14 @@ import { encode } from '@toon-format/toon';
 import { canonicalJson } from './canonical-json.mjs';
 import { compileSource, intentConditionDigest, writeArtifact } from './toolchain.mjs';
 import { runScenario, scenarioExecutionBackend, validateScenario } from './ghostsim.mjs';
+import { readScanField, scanFields } from './scan-observations.mjs';
 
 export const BEHAVIOR_COMPARISON_LIMITS = Object.freeze({ requestBytes: 3 * 1024 * 1024,
   scenarioBytes: 256 * 1024, observations: 32, assertions: 64, resultBytes: 1024 * 1024 });
 const FORMAT = 'GhostFlow/behavior-comparison-request-v1';
 const ID = /^[A-Za-z][A-Za-z0-9._:-]{0,127}$/;
 const SHA = /^[a-f0-9]{64}$/;
-const FIELDS = ['requested', 'safe', 'stateBefore', 'stateAfter', 'faults'];
-const sourceFields = { requested: 'requestedVirtualIntent', safe: 'safeVirtualIntent',
-  stateBefore: 'stateBefore', stateAfter: 'stateAfter', faults: 'faults' };
+const FIELDS = Object.keys(scanFields);
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const hash = value => createHash('sha256').update(value).digest('hex');
 const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -112,13 +111,10 @@ function validate(request) {
   return scenarioText;
 }
 function selected(row, item) {
-  const values = row[sourceFields[item.field]];
-  if (item.field === 'faults') {
-    if (!Array.isArray(values)) fail('runtime.faults', 'missing fault list');
-    return values;
-  }
-  if (!plain(values) || !Object.hasOwn(values, item.name)) fail('runtime.observation', `missing ${item.field}.${item.name}`);
-  return values[item.name];
+  const value = readScanField(row, item);
+  if (value !== undefined) return value;
+  if (item.field === 'faults') fail('runtime.faults', 'missing fault list');
+  fail('runtime.observation', `missing ${item.field}.${item.name}`);
 }
 function identity(compilation, backend) {
   const fileHash = filename => { try { return hash(fs.readFileSync(filename)); } catch { return null; } };

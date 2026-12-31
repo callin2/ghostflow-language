@@ -7,14 +7,13 @@ import { encode } from '@toon-format/toon';
 import { canonicalJson } from './canonical-json.mjs';
 import { compileSource, intentConditionDigest, writeArtifact } from './toolchain.mjs';
 import { runScenario, scenarioExecutionBackend, validateScenario } from './ghostsim.mjs';
+import { readScanField, scanFields as FIELD } from './scan-observations.mjs';
 
 export const FAILURE_REDUCTION_LIMITS = Object.freeze({ requestBytes: 3 * 1024 * 1024,
   scenarioBytes: 256 * 1024, maxAttempts: 128, guards: 8, resultBytes: 1024 * 1024 });
 const FORMAT = 'GhostFlow/failure-reduction-request-v1';
 const ID = /^[A-Za-z][A-Za-z0-9._:-]{0,127}$/;
 const SHA = /^[a-f0-9]{64}$/;
-const FIELD = { requested: 'requestedVirtualIntent', safe: 'safeVirtualIntent',
-  stateBefore: 'stateBefore', stateAfter: 'stateAfter', faults: 'faults' };
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const hash = value => createHash('sha256').update(value).digest('hex');
 const equal = (a, b) => canonicalJson(a) === canonicalJson(b);
@@ -122,10 +121,8 @@ function boundCondition(request, compilation) {
     authority: 'not-authenticated' };
 }
 function observe(scan, observation) {
-  const bucket = scan?.[FIELD[observation.field]];
-  if (observation.field === 'faults') return Array.isArray(bucket) ? { available: true, value: bucket } : { available: false };
-  return plain(bucket) && Object.hasOwn(bucket, observation.name)
-    ? { available: true, value: bucket[observation.name] } : { available: false };
+  const value = readScanField(scan, observation);
+  return value === undefined ? { available: false } : { available: true, value };
 }
 function identity(compilation, backend) {
   const fileHash = filename => { try { return hash(fs.readFileSync(filename)); } catch { return null; } };

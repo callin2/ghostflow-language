@@ -1,56 +1,62 @@
 // Scenario transport for the existing Rust/WASM sensor conditioner and framed VM.
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { ControlRuntime, contextManifest, selectControlRuntimeEntry } from '../runtimes/wasm/control-runtime.mjs';
 import { UNIFIED_FORMAT } from './runtime-features.mjs';
 import { loadVerifiedArtifact, validateScenario } from './ghostsim.mjs';
 import { SoftwareInputProducer } from './software-input-producer.mjs';
 
-const [artifactPath, scenarioPath] = process.argv.slice(2);
-const { artifactBytes, manifest, map } = loadVerifiedArtifact(artifactPath);
-const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
-validateScenario(scenario, manifest);
-const wasm = fs.readFileSync(new URL('../target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm', import.meta.url));
-let runtime;
-const certified = manifest.signals?.some(signal => signal.kind === 'true-for');
-const hasAfterEvent = manifest.signals?.some(signal => signal.kind === 'after-event');
-const hasSolar = manifest.schedules?.some(schedule => schedule.kind === 'solar');
-const hasDaily = manifest.schedules?.some(schedule => ['daily', 'daily-slots'].includes(schedule.kind));
-const hasContext = manifest.format === 'GhostFlow/control-v10';
-const hasObjective = (manifest.objectives?.length ?? 0) > 0;
-try {
-  const legacy = manifest.format === UNIFIED_FORMAT ? selectControlRuntimeEntry(manifest) === 'legacy'
-    : certified || hasAfterEvent || hasSolar || hasDaily || hasContext || hasObjective;
-  const instantiate = legacy ? ControlRuntime.instantiate : ControlRuntime.instantiateFramed;
-  runtime = await instantiate.call(ControlRuntime, wasm, {
-    bytes: artifactBytes, manifest, sourceDocument: map.sourceDocument,
-    ...(map.sourceClosure === undefined ? {} : { sourceClosure: map.sourceClosure }),
-  }, {
-    acceptSettings: true,
-    ...(scenario.temporal === undefined ? {} : { temporal: scenario.temporal }),
-    ...(scenario.afterEvent === undefined ? {} : { afterEvent: scenario.afterEvent }),
-    ...(scenario.solar === undefined ? {} : { solar: scenario.solar }),
-    ...(scenario.schedule === undefined ? {} : { schedule: scenario.schedule }),
-    ...(scenario.context === undefined ? {} : { context: scenario.context }),
-    ...(scenario.capabilities === undefined ? {} : { capabilities: scenario.capabilities }),
-  });
-} catch (error) {
-  console.error(`activation: ${error.message}`);
-  process.exit(1);
+export const scenarioWasm = new URL('../target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm', import.meta.url);
+
+// The CLI and the verifier use the same activation, input producer and commit
+// sequence. Observe a completed step while its conditioners are still alive.
+export async function runSensorScenario(wasm, artifact, scenario, observe) {
+  const { manifest } = artifact;
+  validateScenario(scenario, manifest);
+  const certified = manifest.signals?.some(signal => signal.kind === 'true-for');
+  const hasAfterEvent = manifest.signals?.some(signal => signal.kind === 'after-event');
+  const hasSolar = manifest.schedules?.some(schedule => schedule.kind === 'solar');
+  const hasDaily = manifest.schedules?.some(schedule => ['daily', 'daily-slots'].includes(schedule.kind));
+  const hasContext = manifest.format === 'GhostFlow/control-v10';
+  const hasObjective = (manifest.objectives?.length ?? 0) > 0;
+  let runtime;
+  try {
+    const legacy = manifest.format === UNIFIED_FORMAT ? selectControlRuntimeEntry(manifest) === 'legacy'
+      : certified || hasAfterEvent || hasSolar || hasDaily || hasContext || hasObjective;
+    const instantiate = legacy ? ControlRuntime.instantiate : ControlRuntime.instantiateFramed;
+    runtime = await instantiate.call(ControlRuntime, wasm, artifact, {
+      acceptSettings: true,
+      ...(scenario.temporal === undefined ? {} : { temporal: scenario.temporal }),
+      ...(scenario.afterEvent === undefined ? {} : { afterEvent: scenario.afterEvent }),
+      ...(scenario.solar === undefined ? {} : { solar: scenario.solar }),
+      ...(scenario.schedule === undefined ? {} : { schedule: scenario.schedule }),
+      ...(scenario.context === undefined ? {} : { context: scenario.context }),
+      ...(scenario.capabilities === undefined ? {} : { capabilities: scenario.capabilities }),
+    });
+  } catch (error) {
+    throw new Error(`activation: ${error.message}`, { cause: error });
+  }
+  try {
+    runSteps(runtime, manifest, scenario, observe);
+  } finally {
+    runtime.dispose();
+  }
 }
-const inputs = Object.fromEntries(scenario.initialInputs.map(input => [input.name, input.value]));
-const softwareProducer = new SoftwareInputProducer(manifest);
-let pendingSoftware = { ...inputs };
-const kelvin = temperature => temperature.unit === 'K' ? temperature.value : temperature.value + 273.15;
-const displayTemperature = (valueK, unit) => ({ value: unit === 'K' ? valueK : valueK - 273.15, unit });
-const bindings = new Map(scenario.keyBindings.map(binding => [binding.key, binding.input]));
-let samples = {};
-const latestSamples = new Map();
-let intervals = {};
-let scanId = 0;
-const plantState = scenario.plant === undefined ? null : {
-  temperatureK: kelvin(scenario.plant.initialTemperature), atMs: null, appliedPercent: 0, sampleId: 0,
-};
-try {
+
+function runSteps(runtime, manifest, scenario, observe) {
+  const inputs = Object.fromEntries(scenario.initialInputs.map(input => [input.name, input.value]));
+  const softwareProducer = new SoftwareInputProducer(manifest);
+  let pendingSoftware = { ...inputs };
+  const kelvin = temperature => temperature.unit === 'K' ? temperature.value : temperature.value + 273.15;
+  const displayTemperature = (valueK, unit) => ({ value: unit === 'K' ? valueK : valueK - 273.15, unit });
+  const bindings = new Map(scenario.keyBindings.map(binding => [binding.key, binding.input]));
+  let samples = {};
+  const latestSamples = new Map();
+  let intervals = {};
+  let scanId = 0;
+  const plantState = scenario.plant === undefined ? null : {
+    temperatureK: kelvin(scenario.plant.initialTemperature), atMs: null, appliedPercent: 0, sampleId: 0,
+  };
   for (const [index, action] of scenario.actions.entries()) {
     try {
       if (action.kind === 'input') {
@@ -105,8 +111,8 @@ try {
           if (Object.hasOwn(samples, name)) throw new Error(`duplicate software/sample observation ${name}`);
         }
         const rawInputs = Object.fromEntries(Object.entries(inputs).filter(([name]) => !softwareProducer.names.has(name)));
-        const outcome = runtime.step({ nowMs: action.atMs, inputs: rawInputs,
-          samples: { ...produced.samples, ...samples }, intervals,
+        const submitted = { ...produced.samples, ...samples };
+        const outcome = runtime.step({ nowMs: action.atMs, inputs: rawInputs, samples: submitted, intervals,
           ...(action.events === undefined ? {} : { events: action.events }),
           objectiveSafeMax: Object.fromEntries((manifest.objectives ?? []).map(objective => {
             const binding = scenario.actuatorBindings?.find(item => item.output === objective.bindings.output);
@@ -134,9 +140,10 @@ try {
           }];
         }));
         if (plantState !== null) plantState.appliedPercent = virtualActuators[scenario.plant.actuator].applied;
-        console.log(JSON.stringify({ scanId: outcome.frame?.scanId ?? scanId, logicalTimeMs: action.atMs, trace: outcome.vm,
+        observe({ scanId: outcome.frame?.scanId ?? scanId, logicalTimeMs: action.atMs, trace: outcome.vm,
           ...(contextManifest(manifest) && manifest.configs.length ? { settingsState: runtime.contextSnapshot().state } : {}),
-          ...(scenario.actuatorBindings === undefined ? {} : { virtualActuators }), ...(plant === undefined ? {} : { plant }) }));
+          ...(scenario.actuatorBindings === undefined ? {} : { virtualActuators }), ...(plant === undefined ? {} : { plant }) },
+          { index, sensors: outcome.sensors, submitted, runtime });
         scanId += 1;
         produced.commit();
         pendingSoftware = {};
@@ -144,11 +151,22 @@ try {
         intervals = {};
       }
     } catch (error) {
-      console.error(`action[${index}]: ${error.message}`);
-      process.exitCode = 1;
-      break;
+      throw new Error(`action[${index}]: ${error.message}`, { cause: error });
     }
   }
-} finally {
-  runtime.dispose();
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [artifactPath, scenarioPath] = process.argv.slice(2);
+  const { artifactBytes, manifest, map } = loadVerifiedArtifact(artifactPath);
+  const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+  try {
+    await runSensorScenario(fs.readFileSync(scenarioWasm), {
+      bytes: artifactBytes, manifest, sourceDocument: map.sourceDocument,
+      ...(map.sourceClosure === undefined ? {} : { sourceClosure: map.sourceClosure }),
+    }, scenario, row => console.log(JSON.stringify(row)));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
 }

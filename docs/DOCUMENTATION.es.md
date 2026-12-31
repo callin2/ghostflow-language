@@ -89,6 +89,12 @@ Cómo leer la tabla:
 | `docs/TRACEABILITY.md` | [Inglés](TRACEABILITY.md) | [Coreano](TRACEABILITY.ko.md) |
 | `docs/TUTORIAL.md` | [Inglés](TUTORIAL.md) | [Coreano](TUTORIAL.ko.md) |
 | `docs/VERIFICATION.md` | [Inglés](VERIFICATION.md) | [Coreano](VERIFICATION.ko.md) |
+| `docs/GHOSTVERIFY.md` | [Inglés](GHOSTVERIFY.md) | [Coreano](GHOSTVERIFY.ko.md) |
+| `docs/FINITE-MODELS.md` | [Inglés](FINITE-MODELS.md) | [Coreano](FINITE-MODELS.ko.md) |
+| `docs/GFB30-BOOL-PROOF.md` | [Inglés](GFB30-BOOL-PROOF.md) | [Coreano](GFB30-BOOL-PROOF.ko.md) |
+| `docs/GFB30-ELAPSED-PROOF.md` | [Inglés](GFB30-ELAPSED-PROOF.md) | [Coreano](GFB30-ELAPSED-PROOF.ko.md) |
+| `docs/GFB30-IRRIGATION-PROOF.md` | [Inglés](GFB30-IRRIGATION-PROOF.md) | [Coreano](GFB30-IRRIGATION-PROOF.ko.md) |
+| `docs/GFB30-SAFETY-PROOF.md` | [Inglés](GFB30-SAFETY-PROOF.md) | [Coreano](GFB30-SAFETY-PROOF.ko.md) |
 | `docs/WASM-CI-ARTIFACTS.md` | [Inglés](WASM-CI-ARTIFACTS.md) | [Coreano](WASM-CI-ARTIFACTS.ko.md) |
 | `docs/language_faq.md` | [Inglés](language_faq.en.md) | [Coreano](language_faq.md) |
 | `docs/plans/2026-09-28-semantic-kernel.md` | [Inglés](plans/2026-09-28-semantic-kernel.md) | [Coreano](plans/2026-09-28-semantic-kernel.ko.md) |

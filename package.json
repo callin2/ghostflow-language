@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "node tools/verify-language.mjs",
+    "ghostverify": "node tools/ghostverify.mjs",
     "test:node": "node tools/verify-language.mjs --node-only",
     "docs:check": "node tools/check-doc-translations.mjs && node tools/render-diagrams.mjs --check && node --test tests/io-role-documentation.test.mjs && npm run docs:index:check",
     "docs:stamp": "node tools/stamp-doc-translations.mjs",
