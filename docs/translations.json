@@ -1583,31 +1583,31 @@
       "files": {
         "en": {
           "path": "docs/DOCUMENTATION.md",
-          "sha256": "95ee93e7e0f4b652e3c7a5c93217868d4d667d096624d03ca5866ee051308baa"
+          "sha256": "35088e42a60a9cf68fd2f1a1eda250b6c9b01816a2bfa4c17e40136931ef0aaf"
         },
         "ko": {
           "path": "docs/DOCUMENTATION.ko.md",
-          "sha256": "0b4d9bb0db11099163d6f188c36dd1fbc2f9bdffa38fb1a1185c13fca2544545",
+          "sha256": "293bac89b1cbd16455fd5ee933fe05076918968735f79cb38ddfb890c6793bfe",
           "from": "en",
-          "sourceSha256": "95ee93e7e0f4b652e3c7a5c93217868d4d667d096624d03ca5866ee051308baa"
+          "sourceSha256": "35088e42a60a9cf68fd2f1a1eda250b6c9b01816a2bfa4c17e40136931ef0aaf"
         },
         "zh": {
           "path": "docs/DOCUMENTATION.zh.md",
-          "sha256": "8bc360f6b3febba426a51fb72b1084399fe488148d5d2624b323dd986bead334",
+          "sha256": "cd80beecd0a032e2db896495101034ca1c83272600e179c32f4b62f54270b576",
           "from": "en",
-          "sourceSha256": "95ee93e7e0f4b652e3c7a5c93217868d4d667d096624d03ca5866ee051308baa"
+          "sourceSha256": "35088e42a60a9cf68fd2f1a1eda250b6c9b01816a2bfa4c17e40136931ef0aaf"
         },
         "es": {
           "path": "docs/DOCUMENTATION.es.md",
-          "sha256": "c98516189f99b2f74d1030bfe4fec9dc5afcfee01e55229762c4d52087e25bd6",
+          "sha256": "19ca11d4ae1d3e34b50a6a3971ea11edf6990012e87b77104c7974c121fd59de",
           "from": "en",
-          "sourceSha256": "95ee93e7e0f4b652e3c7a5c93217868d4d667d096624d03ca5866ee051308baa"
+          "sourceSha256": "35088e42a60a9cf68fd2f1a1eda250b6c9b01816a2bfa4c17e40136931ef0aaf"
         },
         "ja": {
           "path": "docs/DOCUMENTATION.ja.md",
-          "sha256": "49b66b89f58d64699ea48973fba970a74bdd6dc91760e8e3e57ee41c913c066f",
+          "sha256": "cb15a965a937b6e82ef7ef421229270aae05766ca77934507dc5ff20d9b6f179",
           "from": "en",
-          "sourceSha256": "95ee93e7e0f4b652e3c7a5c93217868d4d667d096624d03ca5866ee051308baa"
+          "sourceSha256": "35088e42a60a9cf68fd2f1a1eda250b6c9b01816a2bfa4c17e40136931ef0aaf"
         }
       }
     },
@@ -5988,6 +5988,108 @@
           "sourceSha256": "708cf023608c8891ce8bec16e592d225e176dec698fce61ba3c818982db9296f"
         }
       }
+    },
+    {
+      "document": "docs/GHOSTVERIFY.md",
+      "baseLanguage": "en",
+      "canonical": "en",
+      "files": {
+        "en": {
+          "path": "docs/GHOSTVERIFY.md",
+          "sha256": "dd251149d08e8c7d4b97e9abfc96d3f48419a6a12160f3f0350dbe727584d57c"
+        },
+        "ko": {
+          "path": "docs/GHOSTVERIFY.ko.md",
+          "sha256": "9a9fa694885917acf3c510217096e650b452da66cceb0ec7c20198d4ea4a5cab",
+          "from": "en",
+          "sourceSha256": "dd251149d08e8c7d4b97e9abfc96d3f48419a6a12160f3f0350dbe727584d57c"
+        }
+      }
+    },
+    {
+      "document": "docs/FINITE-MODELS.md",
+      "baseLanguage": "en",
+      "canonical": "en",
+      "files": {
+        "en": {
+          "path": "docs/FINITE-MODELS.md",
+          "sha256": "3011d46255fcb0142648369980c64897488d17268cb72e6342443e9e5a20725c"
+        },
+        "ko": {
+          "path": "docs/FINITE-MODELS.ko.md",
+          "sha256": "21f0d7476f15d5b71311aee68181cd607d04cfdbafaae7b83ea942b4992e3fe9",
+          "from": "en",
+          "sourceSha256": "3011d46255fcb0142648369980c64897488d17268cb72e6342443e9e5a20725c"
+        }
+      }
+    },
+    {
+      "document": "docs/GFB30-IRRIGATION-PROOF.md",
+      "baseLanguage": "en",
+      "canonical": "en",
+      "files": {
+        "en": {
+          "path": "docs/GFB30-IRRIGATION-PROOF.md",
+          "sha256": "9219eb9e31798237453ad43f88d5c33a75887dede20f59bad17394b3b76e29d6"
+        },
+        "ko": {
+          "path": "docs/GFB30-IRRIGATION-PROOF.ko.md",
+          "sha256": "dc172906fe6310dfbaeeddccc88c69041ca060e0cb808b298ee3cda0888a9c9f",
+          "from": "en",
+          "sourceSha256": "9219eb9e31798237453ad43f88d5c33a75887dede20f59bad17394b3b76e29d6"
+        }
+      }
+    },
+    {
+      "document": "docs/GFB30-SAFETY-PROOF.md",
+      "baseLanguage": "en",
+      "canonical": "en",
+      "files": {
+        "en": {
+          "path": "docs/GFB30-SAFETY-PROOF.md",
+          "sha256": "18433ff9e5df179abffd8713da64d3400404683078d159d17a39b178618d7c94"
+        },
+        "ko": {
+          "path": "docs/GFB30-SAFETY-PROOF.ko.md",
+          "sha256": "d2521c62dcd331389e7896fe942077b7af77b5b3ec521cf7ea9da61fa900c7be",
+          "from": "en",
+          "sourceSha256": "18433ff9e5df179abffd8713da64d3400404683078d159d17a39b178618d7c94"
+        }
+      }
+    },
+    {
+      "document": "docs/GFB30-ELAPSED-PROOF.md",
+      "baseLanguage": "en",
+      "canonical": "en",
+      "files": {
+        "en": {
+          "path": "docs/GFB30-ELAPSED-PROOF.md",
+          "sha256": "4937b840728e05e26a7cdc8fe3d40c368ee1645466100d82a0a66298dc8a8685"
+        },
+        "ko": {
+          "path": "docs/GFB30-ELAPSED-PROOF.ko.md",
+          "sha256": "c17804549bacec41ee2efb03f739534c9bf2525647987957f66598d2be9c312b",
+          "from": "en",
+          "sourceSha256": "4937b840728e05e26a7cdc8fe3d40c368ee1645466100d82a0a66298dc8a8685"
+        }
+      }
+    },
+    {
+      "document": "docs/GFB30-BOOL-PROOF.md",
+      "baseLanguage": "en",
+      "canonical": "en",
+      "files": {
+        "en": {
+          "path": "docs/GFB30-BOOL-PROOF.md",
+          "sha256": "cadb4de9f64bb75a68655edfcae6f14b9e7708c26b264caed9b460eda260414f"
+        },
+        "ko": {
+          "path": "docs/GFB30-BOOL-PROOF.ko.md",
+          "sha256": "8c114f953a4c8c4e16c1f176642e73599491c99dca0b8ad3d2f0291205f84436",
+          "from": "en",
+          "sourceSha256": "cadb4de9f64bb75a68655edfcae6f14b9e7708c26b264caed9b460eda260414f"
+        }
+      }
     }
   ],
   "exclusions": [
@@ -6410,6 +6512,10 @@
     {
       "path": "experiments/bool-sensor-state-validation/fixtures/toggle.ghost.md",
       "reason": "Canonical executable compiler fixture for the stateful sensor proof; test data has no translated executable copy."
+    },
+    {
+      "path": "experiments/gfb30-bool/toggle.ghost.md",
+      "reason": "Byte-exact GFB30 Bool proof input. Translated prose would identify a different program; see docs/GFB30-BOOL-PROOF.md and its Korean counterpart."
     },
     {
       "path": "experiments/rust-reader-validation/proof-report.md",

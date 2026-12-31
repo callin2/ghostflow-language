@@ -4,6 +4,7 @@ import { validateVerificationReport } from '../tools/package-verified-wasm.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { verificationSourceHashes, assertVerificationSources } from '../tools/verification-sources.mjs';
 
 const verifiedWasmWorkflow = fs.readFileSync(new URL('../.github/workflows/verified-wasm.yml', import.meta.url), 'utf8');
@@ -218,4 +219,15 @@ test('verified WASM workflow binds full verification to the exact pushed source'
   for (const [name, mutate] of mutations) {
     assert.throws(() => assertVerifiedWasmWorkflowContract(mutate(verifiedWasmWorkflow)), undefined, name);
   }
+});
+
+test('host verification identity includes the GFB30 generators, original input and imported Lean definitions', () => {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const hashes = verificationSourceHashes(root);
+  const required = [
+    'gfb30-profiles/verify.mjs', 'gfb30-bool/toggle.ghost.md', 'gfb30-bool/Profile.lean',
+    'gfb30-elapsed/bridge.mjs', 'gfb30-safety/Profile.lean', 'gfb30-irrigation/Pump.lean.in',
+    'bool-sensor-state-validation/SensorStateMachine.lean', 'bool-translation-validation/SourceReader.lean',
+  ];
+  for (const file of required) assert.match(hashes[`experiments/${file}`], /^[a-f0-9]{64}$/, file);
 });

@@ -81,6 +81,12 @@
 | `docs/TRACEABILITY.md` | [英語](TRACEABILITY.md) | [韓国語](TRACEABILITY.ko.md) |
 | `docs/TUTORIAL.md` | [英語](TUTORIAL.md) | [韓国語](TUTORIAL.ko.md) |
 | `docs/VERIFICATION.md` | [英語](VERIFICATION.md) | [韓国語](VERIFICATION.ko.md) |
+| `docs/GHOSTVERIFY.md` | [英語](GHOSTVERIFY.md) | [韓国語](GHOSTVERIFY.ko.md) |
+| `docs/FINITE-MODELS.md` | [英語](FINITE-MODELS.md) | [韓国語](FINITE-MODELS.ko.md) |
+| `docs/GFB30-BOOL-PROOF.md` | [英語](GFB30-BOOL-PROOF.md) | [韓国語](GFB30-BOOL-PROOF.ko.md) |
+| `docs/GFB30-ELAPSED-PROOF.md` | [英語](GFB30-ELAPSED-PROOF.md) | [韓国語](GFB30-ELAPSED-PROOF.ko.md) |
+| `docs/GFB30-IRRIGATION-PROOF.md` | [英語](GFB30-IRRIGATION-PROOF.md) | [韓国語](GFB30-IRRIGATION-PROOF.ko.md) |
+| `docs/GFB30-SAFETY-PROOF.md` | [英語](GFB30-SAFETY-PROOF.md) | [韓国語](GFB30-SAFETY-PROOF.ko.md) |
 | `docs/WASM-CI-ARTIFACTS.md` | [英語](WASM-CI-ARTIFACTS.md) | [韓国語](WASM-CI-ARTIFACTS.ko.md) |
 | `docs/language_faq.md` | [英語](language_faq.en.md) | [韓国語](language_faq.md) |
 | `docs/plans/2026-09-28-semantic-kernel.md` | [英語](plans/2026-09-28-semantic-kernel.md) | [韓国語](plans/2026-09-28-semantic-kernel.ko.md) |

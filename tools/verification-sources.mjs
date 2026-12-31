@@ -39,6 +39,17 @@ export function verificationSourceHashes(root) {
   // Older source pins without this directory retain their original hash set.
   if (fs.existsSync(path.join(root, 'contracts/feature-status'))) visit('contracts/feature-status');
   if (fs.existsSync(path.join(root, 'contracts/runtime-profile.json'))) visit('contracts/runtime-profile.json');
+  // These files supply executable witnesses and Lean templates to the host
+  // verifier. Historical checkouts without the proof API retain their key set.
+  if (fs.existsSync(path.join(root, 'tools/verification/proof.mjs'))) {
+    for (const input of [
+      'gfb30-profiles', 'gfb30-bool', 'gfb30-elapsed', 'gfb30-irrigation', 'gfb30-safety',
+      'lean-outcome.mjs', 'bool-translation-validation/SourceReader.lean',
+      'bool-translation-validation/ModuleEnvelope.lean', 'bool-translation-validation/ModuleLoader.lean',
+      'bool-sensor-validation/SensorMachine.lean', 'bool-sensor-state-validation/SensorStateRecovery.lean',
+      'bool-sensor-state-validation/SensorStateMachine.lean',
+    ]) visit(`experiments/${input}`);
+  }
   return hashes;
 }
 
