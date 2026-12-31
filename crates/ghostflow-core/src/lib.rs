@@ -184,7 +184,7 @@ struct Field {
     name: String,
     value_type: Type,
     default_bits: u64,
-    // Installed blocks keep a parallel array of slot numbers in the
+    // Decoded blocks keep a parallel array of slot numbers in the
     // alignment padding. fields[i].by_name is the wire slot of the i-th
     // lexicographic name; the fields themselves never change wire order.
     by_name: u8,
@@ -237,14 +237,20 @@ impl Field {
         Value::from_payload(self.value_type, self.default_bits)
     }
 
-    fn index(fields: &mut [Self]) {
+    fn set_order(fields: &mut [Self], order: &[u8; MAX_FIELDS]) {
+        for (field, &slot) in fields.iter_mut().zip(order) {
+            field.by_name = slot;
+        }
+    }
+
+    // Only fixtures can create or edit fields outside the bytecode reader.
+    #[cfg(test)]
+    fn index_fixture(fields: &mut [Self]) {
         let mut order = [0; MAX_FIELDS];
         for (i, field) in fields.iter().enumerate() {
             assert!(insert_name(&mut order, &fields[..i], &field.name));
         }
-        for (field, &slot) in fields.iter_mut().zip(&order) {
-            field.by_name = slot;
-        }
+        Self::set_order(fields, &order);
     }
 
     fn find(fields: &[Self], name: &str) -> Option<usize> {
@@ -1465,7 +1471,7 @@ impl Runtime {
             .ok_or_else(|| Error::new("module is not loaded"))?
             .requires_percent_range_v1()
     }
-    pub fn install(&mut self, mut module: Module, preserve_state: bool) {
+    pub fn install(&mut self, module: Module, preserve_state: bool) {
         self.instruction_witnesses_enabled = false;
         if module.resource_policy.is_some()
             || module.continuous_resource.is_some()
@@ -1490,14 +1496,12 @@ impl Runtime {
         self.solar_runtime = None;
         self.context_runtime = None;
         self.objective_runtime = None;
-        self.install_fields(&mut module, preserve_state);
+        self.install_fields(&module, preserve_state);
         self.active_strategy = None;
         self.module = Some(module);
         self.last_time_ms = None;
     }
-    fn install_fields(&mut self, module: &mut Module, preserve_state: bool) {
-        Field::index(&mut module.inputs);
-        Field::index(&mut module.states);
+    fn install_fields(&mut self, module: &Module, preserve_state: bool) {
         self.state = module
             .states
             .iter()
@@ -1514,7 +1518,7 @@ impl Runtime {
         self.clear_inputs();
         self.intents_live = false;
     }
-    pub fn hot_swap(&mut self, mut module: Module) -> Result<()> {
+    pub fn hot_swap(&mut self, module: Module) -> Result<()> {
         if module.resource_policy.is_some()
             || module.continuous_resource.is_some()
             || self.resource_lease.is_some()
@@ -1548,7 +1552,7 @@ impl Runtime {
             }
         }
         let selected = select_strategy(&module, &self.capabilities)?;
-        self.install_fields(&mut module, true);
+        self.install_fields(&module, true);
         self.active_strategy = Some(selected);
         self.module = Some(module);
         Ok(())
@@ -4409,6 +4413,9 @@ impl<'a> Reader<'a> {
             };
             fields.push(field);
         }
+        // Duplicate detection already built the name index in wire slots.
+        // Keep it with the immutable module across installs and hot swaps.
+        Field::set_order(&mut fields, &by_name);
         Ok(fields)
     }
 
@@ -4791,7 +4798,7 @@ mod tests {
         first_transition.extend(expression_int(1));
         first_transition.push(25);
         let second_transition = vec![4, 1, 0, 3, 0, 0, second_opcode];
-        Module {
+        let mut module = Module {
             budget: None,
             fingerprint: 85,
             bytecode_sha256: [0; 32],
@@ -4832,7 +4839,9 @@ mod tests {
                 }],
             }],
             constraints: vec![],
-        }
+        };
+        Field::index_fixture(&mut module.states);
+        module
     }
     #[test]
     fn int_arithmetic_is_exact_with_signed_division_and_remainder() {
@@ -5322,6 +5331,7 @@ mod tests {
         assert_eq!(runtime.intent("pump"), Some(Value::Bool(true)));
         let mut bad = module.clone();
         bad.states[0] = Field::new(bad.states[0].name.clone(), Value::Number(0.0));
+        Field::index_fixture(&mut bad.states);
         assert!(runtime.hot_swap(bad).is_err());
         assert_eq!(runtime.state("watering"), Some(Value::Bool(true)));
         assert_eq!(runtime.intent("pump"), Some(Value::Bool(true)));
@@ -5377,6 +5387,7 @@ mod tests {
         module
             .inputs
             .push(Field::input("__gf_now_ms".into(), Type::Number));
+        Field::index_fixture(&mut module.inputs);
         let mut runtime = Runtime::new(8);
         runtime.install(module, false);
         for name in ["pump", "valve"] {
@@ -5459,6 +5470,7 @@ mod tests {
         module.inputs[0].name = "divisor".into();
         module.strategies[0].intents[0].name = "replacement".into();
         let old_state = std::mem::replace(&mut module.states[0].name, "renamed".into());
+        Field::index_fixture(&mut module.states);
         runtime.hot_swap(module).unwrap();
         runtime.set_input("divisor", Value::Int(2)).unwrap();
         let record = runtime.tick().unwrap();
@@ -5479,6 +5491,7 @@ mod tests {
     fn indexed_snapshots_and_state_migration_follow_names_across_reordering() {
         let mut module = int_atomicity_module(60, 28);
         module.inputs.push(Field::input("aux".into(), Type::Int));
+        Field::index_fixture(&mut module.inputs);
         let mut runtime = Runtime::new(1);
         runtime.install(module.clone(), false);
         runtime.activate().unwrap();
@@ -5491,6 +5504,8 @@ mod tests {
 
         module.inputs.swap(0, 1);
         module.states.swap(0, 1);
+        Field::index_fixture(&mut module.inputs);
+        Field::index_fixture(&mut module.states);
         module.fingerprint += 1;
         runtime.hot_swap(module.clone()).unwrap();
         assert_eq!(runtime.state("first"), Some(Value::Int(11)));
@@ -5507,6 +5522,7 @@ mod tests {
         assert_eq!(record.state_after["second"], Value::Int(21));
 
         module.states[0] = Field::new("second".into(), Value::Number(-0.0));
+        Field::index_fixture(&mut module.states);
         runtime.install(module.clone(), true);
         assert_eq!(runtime.state("first"), Some(Value::Int(1)));
         let Some(Value::Number(n)) = runtime.state("second") else {
@@ -5564,8 +5580,7 @@ mod tests {
                 }
                 names.push(name);
             }
-            let mut fields = decode(&bytes).unwrap();
-            Field::index(&mut fields);
+            let fields = decode(&bytes).unwrap();
             assert_eq!(fields.len(), limit);
             for (i, field) in fields.iter().enumerate() {
                 assert_eq!(field.name, names[i]);
@@ -5667,6 +5682,7 @@ mod tests {
             .iter()
             .map(|name| Field::input((*name).into(), Type::Bool))
             .collect();
+        Field::index_fixture(&mut module.inputs);
         module.states.clear();
         module.strategies[0].transitions.clear();
         module.strategies[0].intents = names

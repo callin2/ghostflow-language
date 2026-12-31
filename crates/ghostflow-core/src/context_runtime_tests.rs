@@ -19,6 +19,7 @@ fn calendar18_program(with_range: bool) -> Module {
     for (index, suffix) in [(2, "ok"), (3, "value"), (4, "fault")] {
         program.inputs[index].name = format!("__gf_calendar_7_{suffix}");
     }
+    Field::index_fixture(&mut program.inputs);
     program.strategies[0].intents = vec![
         Intent {
             name: "ok".into(),
@@ -334,6 +335,7 @@ fn calendar18_query_revision_capacity_rejects_without_committing_clock_or_histor
 fn calendar18_framed_scan_derives_clock_and_results_rejecting_caller_projections_atomically() {
     let mut program = calendar18_program(true);
     program.inputs.push(field("permit", Value::Bool(true)));
+    Field::index_fixture(&mut program.inputs);
     let mut runtime = Runtime::new(8);
     runtime.install(program, false);
     runtime
@@ -772,6 +774,7 @@ fn module(descriptor: PulseDescriptor, natural: bool) -> Module {
     } else {
         inputs.push(field("rhs", Value::Int(1)));
     }
+    Field::index_fixture(&mut inputs);
     Module {
         budget: None,
         resource_policy: None,
@@ -862,6 +865,7 @@ fn periodic() -> Module {
         field("__gf_config_6_value", Value::Number(10.0)),
         field("__gf_config_6_fault", Value::Number(0.0)),
     ]);
+    Field::index_fixture(&mut program.inputs);
     let strategy = &mut program.schedules.as_mut().unwrap().strategies[0];
     strategy
         .schedules
@@ -1100,6 +1104,7 @@ mod sequential {
             field("__gf_config_8_value", Value::Number(0.0)),
             field("__gf_config_8_fault", Value::Number(0.0)),
         ]);
+        Field::index_fixture(&mut program.inputs);
         strategy.schedules.push(PulseDescriptor::Config(second));
         strategy
             .prelude
@@ -1952,6 +1957,7 @@ fn config_only_aggregate_fault_is_current_and_durable_then_recovers() {
         field("__gf_config_8_value", Value::Number(30.0)),
         field("__gf_config_8_fault", Value::Number(0.0)),
     ]);
+    Field::index_fixture(&mut program.inputs);
     let strategy = &mut program.schedules.as_mut().unwrap().strategies[0];
     strategy.schedules.remove(0);
     strategy
@@ -2335,6 +2341,7 @@ fn pid_reads_staged_config_result_and_rolls_back_with_failed_vm() {
         field("measure_ok", Value::Bool(true)),
         field("safe_max", Value::Number(80.0)),
     ]);
+    Field::index_fixture(&mut program.inputs);
     program.objective = Some(Box::new(objective_vm::ObjectiveDescriptor {
         name: "temperature".into(),
         output: "vent".into(),

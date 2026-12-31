@@ -776,6 +776,7 @@ mod tests {
             module
                 .inputs
                 .push(Field::input(RESERVED_CLOCK_INPUT.into(), Type::Number));
+            Field::index_fixture(&mut module.inputs);
         }
         let mut runtime = Runtime::new(8);
         runtime.install(module, false);
@@ -796,6 +797,7 @@ mod tests {
         module
             .inputs
             .push(Field::input("restart_event".into(), Type::Bool));
+        Field::index_fixture(&mut module.inputs);
         module.lifecycle = Some(crate::LifecycleDescriptor {
             restart_reason_input: "restart_reason".into(),
             restart_reason_members: ["PowerOn", "Brownout", "Watchdog", "Software", "Unknown"]
@@ -1046,6 +1048,7 @@ mod tests {
                 value: Value::Int(index as i32),
             });
         }
+        Field::index_fixture(&mut module.inputs);
         let mut runtime = Runtime::new(1);
         runtime.install(module, false);
         for name in ["pump", "valve"] {

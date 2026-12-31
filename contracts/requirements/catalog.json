@@ -993,10 +993,10 @@
         "path": "crates/ghostflow-core/src/lib.rs",
         "heading": "fn monotonic_input_failure_is_atomic()",
         "lines": [
-          5376,
-          5396
+          5386,
+          5407
         ],
-        "sha256": "6a29a4b01e3941e37487e0ad3bfc19c6cb4f01fe911c5957a371d9a9c44f6bc2"
+        "sha256": "952d3032362e5f6da76e1e9575656d4fa0a931e59881f5317619bb8adb2d9365"
       },
       "selector": "core leaves intent absent before first successful tick, preserves it across failed ticks, and clears it at hot swap"
     },
