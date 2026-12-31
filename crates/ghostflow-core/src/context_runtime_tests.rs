@@ -746,11 +746,7 @@ fn calendar_checkpoint_rejects_old_version_invalid_bounds_and_duplicate_history(
 }
 
 fn field(name: &str, value: Value) -> Field {
-    Field {
-        name: name.into(),
-        value_type: value.value_type(),
-        default: value,
-    }
+    Field::new(name.into(), value)
 }
 fn clock(epoch: u64, mono: u64, wall: u64) -> ClockSnapshot<'static> {
     ClockSnapshot {

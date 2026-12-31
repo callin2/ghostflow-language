@@ -232,7 +232,7 @@ impl ContinuousResourcePlan {
                         expressions,
                     });
                 }
-                entries.sort_by_key(|entry| entry.node);
+                entries.sort_unstable_by_key(|entry| entry.node);
                 Ok(entries)
             };
             let requests = read_entries(true)?;
@@ -287,6 +287,7 @@ impl ContinuousResourcePlan {
         }
         Ok(())
     }
+    #[inline(never)]
     pub(crate) fn stage(
         &self,
         inputs: &[Value],

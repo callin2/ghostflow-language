@@ -334,7 +334,7 @@ impl ScanDriver {
             {
                 Some(cursor)
             } else {
-                module.inputs.iter().position(|f| f.name == input.name)
+                crate::Field::find(&module.inputs, &input.name)
             };
             if index.is_some_and(|i| sources[i] != NOT_SUPPLIED) {
                 return Err(Error::new(format!("duplicate input {}", input.name)));
@@ -773,11 +773,9 @@ mod tests {
     fn active_runtime(clock: bool) -> Runtime {
         let mut module = Module::load(MODULE).unwrap();
         if clock {
-            module.inputs.push(Field {
-                name: RESERVED_CLOCK_INPUT.into(),
-                value_type: Type::Number,
-                default: Value::Number(0.0),
-            });
+            module
+                .inputs
+                .push(Field::input(RESERVED_CLOCK_INPUT.into(), Type::Number));
         }
         let mut runtime = Runtime::new(8);
         runtime.install(module, false);
@@ -792,16 +790,12 @@ mod tests {
 
     fn active_restart_runtime() -> Runtime {
         let mut module = Module::load(MODULE).unwrap();
-        module.inputs.push(Field {
-            name: "restart_reason".into(),
-            value_type: Type::Number,
-            default: Value::Number(0.0),
-        });
-        module.inputs.push(Field {
-            name: "restart_event".into(),
-            value_type: Type::Bool,
-            default: Value::Bool(false),
-        });
+        module
+            .inputs
+            .push(Field::input("restart_reason".into(), Type::Number));
+        module
+            .inputs
+            .push(Field::input("restart_event".into(), Type::Bool));
         module.lifecycle = Some(crate::LifecycleDescriptor {
             restart_reason_input: "restart_reason".into(),
             restart_reason_members: ["PowerOn", "Brownout", "Watchdog", "Software", "Unknown"]
@@ -1046,11 +1040,7 @@ mod tests {
         let mut first = frame(0, 0);
         for index in module.inputs.len()..crate::MAX_INPUTS {
             let name = format!("extra_{index}");
-            module.inputs.push(Field {
-                name: name.clone(),
-                value_type: Type::Int,
-                default: Value::Int(0),
-            });
+            module.inputs.push(Field::input(name.clone(), Type::Int));
             first.inputs.push(ScanInput {
                 name,
                 value: Value::Int(index as i32),

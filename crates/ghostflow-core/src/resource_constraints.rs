@@ -469,6 +469,7 @@ impl Guard {
         }
         Ok(())
     }
+    #[inline(never)]
     pub(crate) fn stage(
         &self,
         inputs: &NamedValues,

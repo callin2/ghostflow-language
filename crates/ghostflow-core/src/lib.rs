@@ -108,6 +108,26 @@ pub enum Value {
 }
 
 impl Value {
+    // An operand stack slot or a module field already carries a type tag.
+    // Keep the payload separately, including the exact bits of signed zero.
+    #[inline(always)]
+    fn payload(self) -> u64 {
+        match self {
+            Self::Bool(v) => u64::from(v),
+            Self::Number(v) => v.to_bits(),
+            Self::Int(v) => u64::from(v as u32),
+        }
+    }
+
+    #[inline(always)]
+    fn from_payload(ty: Type, bits: u64) -> Self {
+        match ty {
+            Type::Bool => Self::Bool(bits != 0),
+            Type::Number => Self::Number(f64::from_bits(bits)),
+            Type::Int => Self::Int(bits as i32),
+        }
+    }
+
     pub fn value_type(self) -> Type {
         match self {
             Self::Bool(_) => Type::Bool,
@@ -163,8 +183,78 @@ impl Capability {
 struct Field {
     name: String,
     value_type: Type,
-    default: Value,
+    default_bits: u64,
+    // Installed blocks keep a parallel array of slot numbers in the
+    // alignment padding. fields[i].by_name is the wire slot of the i-th
+    // lexicographic name; the fields themselves never change wire order.
+    by_name: u8,
 }
+
+const MAX_FIELDS: usize = if MAX_INPUTS > MAX_STATES {
+    MAX_INPUTS
+} else {
+    MAX_STATES
+};
+const _: () = assert!(MAX_FIELDS <= 256);
+
+fn insert_name(order: &mut [u8; MAX_FIELDS], prior: &[Field], name: &str) -> bool {
+    let slot = prior.len();
+    let Err(pos) =
+        order[..slot].binary_search_by(|&i| prior[usize::from(i)].name.as_str().cmp(name))
+    else {
+        return false;
+    };
+    order.copy_within(pos..slot, pos + 1);
+    order[pos] = slot as u8;
+    true
+}
+
+enum FieldKind {
+    Input,
+    State,
+}
+
+impl Field {
+    fn input(name: String, value_type: Type) -> Self {
+        Self {
+            name,
+            value_type,
+            default_bits: 0,
+            by_name: 0,
+        }
+    }
+
+    fn new(name: String, default: Value) -> Self {
+        Self {
+            name,
+            value_type: default.value_type(),
+            default_bits: default.payload(),
+            by_name: 0,
+        }
+    }
+
+    fn default_value(&self) -> Value {
+        Value::from_payload(self.value_type, self.default_bits)
+    }
+
+    fn index(fields: &mut [Self]) {
+        let mut order = [0; MAX_FIELDS];
+        for (i, field) in fields.iter().enumerate() {
+            assert!(insert_name(&mut order, &fields[..i], &field.name));
+        }
+        for (field, &slot) in fields.iter_mut().zip(&order) {
+            field.by_name = slot;
+        }
+    }
+
+    fn find(fields: &[Self], name: &str) -> Option<usize> {
+        fields
+            .binary_search_by(|f| fields[usize::from(f.by_name)].name.as_str().cmp(name))
+            .ok()
+            .map(|i| usize::from(fields[i].by_name))
+    }
+}
+
 #[derive(Clone)]
 struct Transition {
     state_index: usize,
@@ -387,57 +477,9 @@ impl Module {
         let name = reader.string()?;
         let version = reader.u32()?;
 
-        let input_count = reader.u16()? as usize;
-        if input_count > MAX_INPUTS {
-            return Err(Error::new("input limit exceeded"));
-        }
-        let mut inputs = Vec::with_capacity(input_count);
-        let mut names = BTreeSet::new();
-        for _ in 0..input_count {
-            let name = reader.string()?;
-            if !names.insert(name.clone()) {
-                return Err(Error::new("duplicate input"));
-            }
-            let value_type = Type::from_byte(reader.u8()?, format_version)?;
-            let default = match value_type {
-                Type::Bool => Value::Bool(false),
-                Type::Number => Value::Number(0.0),
-                Type::Int => Value::Int(0),
-            };
-            inputs.push(Field {
-                name,
-                value_type,
-                default,
-            });
-        }
-
-        let state_count = reader.u16()? as usize;
-        if state_count > MAX_STATES {
-            return Err(Error::new("state limit exceeded"));
-        }
-        let mut states = Vec::with_capacity(state_count);
-        names.clear();
-        for _ in 0..state_count {
-            let name = reader.string()?;
-            if !names.insert(name.clone()) {
-                return Err(Error::new("duplicate state"));
-            }
-            let value_type = Type::from_byte(reader.u8()?, format_version)?;
-            let default = match value_type {
-                Type::Bool => match reader.u8()? {
-                    0 => Value::Bool(false),
-                    1 => Value::Bool(true),
-                    _ => return Err(Error::new("invalid bool default")),
-                },
-                Type::Number => Value::Number(reader.f64()?),
-                Type::Int => Value::Int(reader.i32()?),
-            };
-            states.push(Field {
-                name,
-                value_type,
-                default,
-            });
-        }
+        let inputs = reader.fields(format_version, FieldKind::Input)?;
+        let states = reader.fields(format_version, FieldKind::State)?;
+        let state_count = states.len();
 
         let has_prelude = format_version != 30 || features & 59 != 0;
         let mut temporal = if has_prelude
@@ -508,7 +550,7 @@ impl Module {
         }
         let mut has_int_expression = false;
         let mut strategies = Vec::with_capacity(strategy_count);
-        names.clear();
+        let mut names = BTreeSet::new();
         for _ in 0..strategy_count {
             let strategy_name = reader.string()?;
             if !names.insert(strategy_name.clone()) {
@@ -1228,7 +1270,7 @@ impl Module {
     pub fn state_fields(&self) -> impl Iterator<Item = (&str, Type, Value)> {
         self.states
             .iter()
-            .map(|field| (field.name.as_str(), field.value_type, field.default))
+            .map(|field| (field.name.as_str(), field.value_type, field.default_value()))
     }
     pub fn output_fields(&self) -> impl Iterator<Item = (&str, Type)> {
         self.strategies
@@ -1423,7 +1465,7 @@ impl Runtime {
             .ok_or_else(|| Error::new("module is not loaded"))?
             .requires_percent_range_v1()
     }
-    pub fn install(&mut self, module: Module, preserve_state: bool) {
+    pub fn install(&mut self, mut module: Module, preserve_state: bool) {
         self.instruction_witnesses_enabled = false;
         if module.resource_policy.is_some()
             || module.continuous_resource.is_some()
@@ -1448,30 +1490,31 @@ impl Runtime {
         self.solar_runtime = None;
         self.context_runtime = None;
         self.objective_runtime = None;
-        let old = if preserve_state {
-            self.named_state()
-        } else {
-            BTreeMap::new()
-        };
-        self.state = module
-            .states
-            .iter()
-            .map(|f| {
-                old.get(&f.name)
-                    .copied()
-                    .filter(|v| v.value_type() == f.value_type)
-                    .unwrap_or(f.default)
-            })
-            .collect();
-        self.inputs = module.inputs.iter().map(|field| field.default).collect();
-        self.scratch = TickScratch::default();
-        self.clear_inputs();
-        self.intents_live = false;
+        self.install_fields(&mut module, preserve_state);
         self.active_strategy = None;
         self.module = Some(module);
         self.last_time_ms = None;
     }
-    pub fn hot_swap(&mut self, module: Module) -> Result<()> {
+    fn install_fields(&mut self, module: &mut Module, preserve_state: bool) {
+        Field::index(&mut module.inputs);
+        Field::index(&mut module.states);
+        self.state = module
+            .states
+            .iter()
+            .map(|f| {
+                preserve_state
+                    .then(|| self.state(&f.name))
+                    .flatten()
+                    .filter(|v| v.value_type() == f.value_type)
+                    .unwrap_or_else(|| f.default_value())
+            })
+            .collect();
+        self.inputs = module.inputs.iter().map(Field::default_value).collect();
+        self.scratch = TickScratch::default();
+        self.clear_inputs();
+        self.intents_live = false;
+    }
+    pub fn hot_swap(&mut self, mut module: Module) -> Result<()> {
         if module.resource_policy.is_some()
             || module.continuous_resource.is_some()
             || self.resource_lease.is_some()
@@ -1497,32 +1540,15 @@ impl Runtime {
                 return Err(Error::new("hot swap requires the same module identity"));
             }
             for field in &module.states {
-                if previous
-                    .states
-                    .iter()
-                    .any(|old| old.name == field.name && old.value_type != field.value_type)
+                if Field::find(&previous.states, &field.name)
+                    .is_some_and(|i| previous.states[i].value_type != field.value_type)
                 {
                     return Err(Error::new("state type change requires explicit migration"));
                 }
             }
         }
         let selected = select_strategy(&module, &self.capabilities)?;
-        let old = self.named_state();
-        let state = module
-            .states
-            .iter()
-            .map(|f| {
-                old.get(&f.name)
-                    .copied()
-                    .filter(|v| v.value_type() == f.value_type)
-                    .unwrap_or(f.default)
-            })
-            .collect();
-        self.inputs = module.inputs.iter().map(|field| field.default).collect();
-        self.scratch = TickScratch::default();
-        self.clear_inputs();
-        self.state = state;
-        self.intents_live = false;
+        self.install_fields(&mut module, true);
         self.active_strategy = Some(selected);
         self.module = Some(module);
         Ok(())
@@ -2326,10 +2352,7 @@ impl Runtime {
             .module
             .as_ref()
             .ok_or_else(|| Error::new("no module installed"))?;
-        let i = m
-            .inputs
-            .iter()
-            .position(|f| f.name == name)
+        let i = Field::find(&m.inputs, name)
             .ok_or_else(|| Error::new(format!("unknown input {name}")))?;
         self.assign_input_at(i, value)
     }
@@ -2377,6 +2400,8 @@ impl Runtime {
     pub fn tick_with_resource_binding(&mut self, bytes: &[u8]) -> Result<&TickRecord> {
         self.tick_inner(None, None, Some(bytes))
     }
+    // Keep the optional stage functions out of the common scan frame.
+    // Inlining their scratch space together is costly on Xtensa.
     fn tick_inner(
         &mut self,
         solar: Option<(
@@ -2439,7 +2464,7 @@ impl Runtime {
                 if !provider_input(m.format_version, &field.name) {
                     return Err(Error::new(format!("missing input {}", field.name)));
                 }
-                iv[i] = field.default;
+                iv[i] = field.default_value();
             }
         }
         let clock = m
@@ -2667,7 +2692,7 @@ impl Runtime {
         } else {
             Default::default()
         };
-        let intents = |map| update_snapshot(map, &strategy.intents, outputs, |i| &i.name);
+        let intents = |map| update_intents(map, &strategy.intents, outputs);
         let mut requested = intents(requested);
         let mut safe = intents(safe);
         if let (Some(descriptor), Some(stage)) = (&m.objective, &objective_stage) {
@@ -2730,9 +2755,9 @@ impl Runtime {
             module_fingerprint: m.fingerprint,
             tick: self.next_tick,
             strategy: name,
-            inputs: update_snapshot(inputs, &m.inputs, iv, |f| &f.name),
-            state_before: update_snapshot(before, &m.states, &self.state, |f| &f.name),
-            state_after: update_snapshot(after, &m.states, next, |f| &f.name),
+            inputs: update_snapshot(inputs, &m.inputs, iv),
+            state_before: update_snapshot(before, &m.states, &self.state),
+            state_after: update_snapshot(after, &m.states, next),
             requested_intents: requested,
             safe_intents: safe,
             faults,
@@ -2815,10 +2840,7 @@ impl Runtime {
     }
     pub fn state(&self, name: &str) -> Option<Value> {
         let m = self.module.as_ref()?;
-        m.states
-            .iter()
-            .position(|f| f.name == name)
-            .map(|i| self.state[i])
+        Field::find(&m.states, name).map(|i| self.state[i])
     }
     pub fn intent(&self, name: &str) -> Option<Value> {
         if !self.intents_live {
@@ -3140,12 +3162,6 @@ impl Runtime {
         records.extend(replay.journal);
         Ok(records)
     }
-    fn named_state(&self) -> NamedValues {
-        self.module
-            .as_ref()
-            .map(|m| named(&m.states, &self.state))
-            .unwrap_or_default()
-    }
 }
 
 fn provider_input(format_version: u16, name: &str) -> bool {
@@ -3157,17 +3173,12 @@ fn provider_input(format_version: u16, name: &str) -> bool {
             || name.starts_with("__gf_config_"))
 }
 
-fn update_snapshot<T>(
-    mut snapshot: NamedValues,
-    fields: &[T],
-    values: &[Value],
-    name: fn(&T) -> &String,
-) -> NamedValues {
+fn update_intents(mut snapshot: NamedValues, fields: &[Intent], values: &[Value]) -> NamedValues {
     // Retained history can span a hot swap, even with the same field count.
     debug_assert_eq!(fields.len(), values.len());
     if snapshot.len() == fields.len() {
         for (field, value) in fields.iter().zip(values) {
-            let Some(slot) = snapshot.get_mut(name(field)) else {
+            let Some(slot) = snapshot.get_mut(&field.name) else {
                 snapshot.clear();
                 break;
             };
@@ -3178,10 +3189,29 @@ fn update_snapshot<T>(
     }
     if snapshot.is_empty() {
         for (field, value) in fields.iter().zip(values) {
-            snapshot.insert(name(field).clone(), *value);
+            snapshot.insert(field.name.clone(), *value);
         }
     }
     snapshot
+}
+
+fn update_snapshot(mut snapshot: NamedValues, fields: &[Field], values: &[Value]) -> NamedValues {
+    debug_assert_eq!(fields.len(), values.len());
+    // Zip the two name-ordered sequences. A hot swap can change the keys
+    // without changing the field count, so check the names before reuse.
+    if snapshot.len() == fields.len() {
+        for ((name, value), field) in snapshot.iter_mut().zip(fields) {
+            let slot = usize::from(field.by_name);
+            if *name != fields[slot].name {
+                drop(snapshot);
+                return named(fields, values);
+            }
+            *value = values[slot];
+        }
+        return snapshot;
+    }
+    drop(snapshot);
+    named(fields, values)
 }
 
 fn named(fields: &[Field], values: &[Value]) -> NamedValues {
@@ -3329,6 +3359,7 @@ fn apply_safety(
     project_safety(values, constraints, None)
 }
 
+#[inline(never)]
 fn project_safety(
     mut values: NamedValues,
     constraints: &[Constraint],
@@ -4259,22 +4290,13 @@ impl ValueStack {
             return Err(Error::new("stack limit"));
         }
         self.types[self.len] = value.value_type();
-        self.bits[self.len] = match value {
-            Value::Bool(v) => u64::from(v),
-            Value::Number(v) => v.to_bits(),
-            Value::Int(v) => u64::from(v as u32),
-        };
+        self.bits[self.len] = value.payload();
         self.len += 1;
         Ok(())
     }
 
     fn value(&self, index: usize) -> Value {
-        let bits = self.bits[index];
-        match self.types[index] {
-            Type::Bool => Value::Bool(bits != 0),
-            Type::Number => Value::Number(f64::from_bits(bits)),
-            Type::Int => Value::Int(bits as i32),
-        }
+        Value::from_payload(self.types[index], self.bits[index])
     }
 
     fn pop(&mut self) -> Result<Value> {
@@ -4296,8 +4318,8 @@ fn eval_query(code: &[u8], caps: &[Capability], format_version: u16) -> Result<b
     while !r.finished() {
         match r.u8()? {
             1 => {
-                let kind = r.string()?;
-                let name = r.string()?;
+                let kind = r.identifier()?;
+                let name = r.identifier()?;
                 let ty = Type::from_byte(r.u8()?, format_version)?;
                 if n >= MAX_STACK {
                     return Err(Error::new("query stack"));
@@ -4350,6 +4372,46 @@ struct Reader<'a> {
     at: usize,
 }
 impl<'a> Reader<'a> {
+    // Keep names in bytecode order. Only the single-byte slot numbers are
+    // sorted, so duplicate detection never needs a second copy of a name.
+    #[inline(never)]
+    fn fields(&mut self, format_version: u16, kind: FieldKind) -> Result<Vec<Field>> {
+        let (limit, overflow, duplicate) = match kind {
+            FieldKind::Input => (MAX_INPUTS, "input limit exceeded", "duplicate input"),
+            FieldKind::State => (MAX_STATES, "state limit exceeded", "duplicate state"),
+        };
+        let count = self.u16()? as usize;
+        if count > limit {
+            return Err(Error::new(overflow));
+        }
+        let mut by_name = [0u8; MAX_FIELDS];
+        let mut fields: Vec<Field> = Vec::with_capacity(count);
+        for _ in 0..count {
+            let name = self.identifier()?;
+            if !insert_name(&mut by_name, &fields, name) {
+                return Err(Error::new(duplicate));
+            }
+            let ty = Type::from_byte(self.u8()?, format_version)?;
+            let field = match kind {
+                FieldKind::Input => Field::input(name.to_owned(), ty),
+                FieldKind::State => {
+                    let default = match ty {
+                        Type::Bool => match self.u8()? {
+                            0 => Value::Bool(false),
+                            1 => Value::Bool(true),
+                            _ => return Err(Error::new("invalid bool default")),
+                        },
+                        Type::Number => Value::Number(self.f64()?),
+                        Type::Int => Value::Int(self.i32()?),
+                    };
+                    Field::new(name.to_owned(), default)
+                }
+            };
+            fields.push(field);
+        }
+        Ok(fields)
+    }
+
     fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, at: 0 }
     }
@@ -4398,12 +4460,15 @@ impl<'a> Reader<'a> {
         }
         Ok(v)
     }
-    fn string(&mut self) -> Result<String> {
+    fn identifier(&mut self) -> Result<&'a str> {
         let n = self.u16()? as usize;
         if n == 0 || n > 128 {
             return Err(Error::new("identifier byte limit"));
         }
-        String::from_utf8(self.take(n)?.to_vec()).map_err(|_| Error::new("invalid UTF-8"))
+        std::str::from_utf8(self.take(n)?).map_err(|_| Error::new("invalid UTF-8"))
+    }
+    fn string(&mut self) -> Result<String> {
+        self.identifier().map(str::to_owned)
     }
     fn blob(&mut self) -> Result<Vec<u8>> {
         let n = self.u32()? as usize;
@@ -4628,11 +4693,7 @@ mod tests {
 
     #[test]
     fn duration_guard_verifies_profile_and_preserves_only_valid_milliseconds() {
-        let input = Field {
-            name: "value".into(),
-            value_type: Type::Number,
-            default: Value::Number(0.0),
-        };
+        let input = Field::input("value".into(), Type::Number);
         let code = [3, 0, 0, 54];
         assert_eq!(
             verify_expression(&code, &[input.clone()], &[], false, 3).unwrap(),
@@ -4674,11 +4735,7 @@ mod tests {
 
     #[test]
     fn datetime_guard_verifies_profile_and_preserves_only_valid_epoch_milliseconds() {
-        let input = Field {
-            name: "value".into(),
-            value_type: Type::Number,
-            default: Value::Number(0.0),
-        };
+        let input = Field::input("value".into(), Type::Number);
         let code = [3, 0, 0, 55];
         assert_eq!(
             verify_expression(&code, &[input.clone()], &[], false, 3).unwrap(),
@@ -4748,22 +4805,10 @@ mod tests {
             lifecycle: None,
             name: "int-atomicity".into(),
             version: 1,
-            inputs: vec![Field {
-                name: "rhs".into(),
-                value_type: Type::Int,
-                default: Value::Int(0),
-            }],
+            inputs: vec![Field::input("rhs".into(), Type::Int)],
             states: vec![
-                Field {
-                    name: "first".into(),
-                    value_type: Type::Int,
-                    default: Value::Int(10),
-                },
-                Field {
-                    name: "second".into(),
-                    value_type: Type::Int,
-                    default: Value::Int(second_default),
-                },
+                Field::new("first".into(), Value::Int(10)),
+                Field::new("second".into(), Value::Int(second_default)),
             ],
             strategies: vec![Strategy {
                 result_trace_bound: 0,
@@ -5276,8 +5321,7 @@ mod tests {
         runtime.tick().unwrap();
         assert_eq!(runtime.intent("pump"), Some(Value::Bool(true)));
         let mut bad = module.clone();
-        bad.states[0].value_type = Type::Number;
-        bad.states[0].default = Value::Number(0.0);
+        bad.states[0] = Field::new(bad.states[0].name.clone(), Value::Number(0.0));
         assert!(runtime.hot_swap(bad).is_err());
         assert_eq!(runtime.state("watering"), Some(Value::Bool(true)));
         assert_eq!(runtime.intent("pump"), Some(Value::Bool(true)));
@@ -5330,11 +5374,9 @@ mod tests {
     #[test]
     fn monotonic_input_failure_is_atomic() {
         let mut module = Module::load(MODULE).unwrap();
-        module.inputs.push(Field {
-            name: "__gf_now_ms".into(),
-            value_type: Type::Number,
-            default: Value::Number(0.0),
-        });
+        module
+            .inputs
+            .push(Field::input("__gf_now_ms".into(), Type::Number));
         let mut runtime = Runtime::new(8);
         runtime.install(module, false);
         for name in ["pump", "valve"] {
@@ -5434,6 +5476,159 @@ mod tests {
     }
 
     #[test]
+    fn indexed_snapshots_and_state_migration_follow_names_across_reordering() {
+        let mut module = int_atomicity_module(60, 28);
+        module.inputs.push(Field::input("aux".into(), Type::Int));
+        let mut runtime = Runtime::new(1);
+        runtime.install(module.clone(), false);
+        runtime.activate().unwrap();
+        runtime.set_input("aux", Value::Int(91)).unwrap();
+        runtime.set_input("rhs", Value::Int(3)).unwrap();
+        let first = runtime.tick().unwrap();
+        assert_eq!(first.inputs["aux"], Value::Int(91));
+        assert_eq!(first.state_after["first"], Value::Int(11));
+        assert_eq!(first.state_after["second"], Value::Int(20));
+
+        module.inputs.swap(0, 1);
+        module.states.swap(0, 1);
+        module.fingerprint += 1;
+        runtime.hot_swap(module.clone()).unwrap();
+        assert_eq!(runtime.state("first"), Some(Value::Int(11)));
+        assert_eq!(runtime.state("second"), Some(Value::Int(20)));
+        assert_eq!(runtime.state("absent"), None);
+        runtime.set_input("rhs", Value::Int(37)).unwrap();
+        runtime.set_input("aux", Value::Int(11)).unwrap();
+        let record = runtime.tick().unwrap();
+        assert_eq!(record.inputs["rhs"], Value::Int(37));
+        assert_eq!(record.inputs["aux"], Value::Int(11));
+        assert_eq!(record.state_before["first"], Value::Int(11));
+        assert_eq!(record.state_before["second"], Value::Int(20));
+        assert_eq!(record.state_after["first"], Value::Int(1));
+        assert_eq!(record.state_after["second"], Value::Int(21));
+
+        module.states[0] = Field::new("second".into(), Value::Number(-0.0));
+        runtime.install(module.clone(), true);
+        assert_eq!(runtime.state("first"), Some(Value::Int(1)));
+        let Some(Value::Number(n)) = runtime.state("second") else {
+            panic!("new type")
+        };
+        assert_eq!(n.to_bits(), (-0.0f64).to_bits());
+        runtime.install(module, false);
+        assert_eq!(runtime.state("first"), Some(Value::Int(10)));
+    }
+
+    #[test]
+    fn field_decoder_preserves_wire_slots_and_rejects_invalid_or_duplicate_entries() {
+        for (kind, limit, duplicate, overflow) in [
+            (
+                FieldKind::Input,
+                MAX_INPUTS,
+                "duplicate input",
+                "input limit exceeded",
+            ),
+            (
+                FieldKind::State,
+                MAX_STATES,
+                "duplicate state",
+                "state limit exceeded",
+            ),
+        ] {
+            let state = matches!(kind, FieldKind::State);
+            let decode = |bytes: &[u8]| {
+                let mut reader = Reader::new(bytes);
+                let fields = reader.fields(
+                    3,
+                    if state {
+                        FieldKind::State
+                    } else {
+                        FieldKind::Input
+                    },
+                )?;
+                assert!(reader.finished());
+                Ok::<_, Error>(fields)
+            };
+            let count = limit as u16;
+            assert_eq!(
+                decode(&(count + 1).to_le_bytes()).err().unwrap().message(),
+                overflow
+            );
+            let mut bytes = count.to_le_bytes().to_vec();
+            let mut names = vec![];
+            for i in 0..limit {
+                let name = format!("{}{:03}", "n".repeat(125), i * 71 % limit);
+                bytes.extend_from_slice(&128u16.to_le_bytes());
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.push(Type::Int as u8);
+                if state {
+                    bytes.extend_from_slice(&(-(i as i32)).to_le_bytes());
+                }
+                names.push(name);
+            }
+            let mut fields = decode(&bytes).unwrap();
+            Field::index(&mut fields);
+            assert_eq!(fields.len(), limit);
+            for (i, field) in fields.iter().enumerate() {
+                assert_eq!(field.name, names[i]);
+                assert_eq!(Field::find(&fields, &names[i]), Some(i));
+                assert_eq!(
+                    field.default_value(),
+                    Value::Int(if state { -(i as i32) } else { 0 })
+                );
+            }
+            let last = bytes.len() - if state { 5 } else { 1 };
+            bytes.truncate(last);
+            bytes[last - 128..].copy_from_slice(names[0].as_bytes());
+            // A duplicate is diagnosed before reading its type or default.
+            assert_eq!(decode(&bytes).err().unwrap().message(), duplicate);
+        }
+        let mut invalid = vec![1, 0, 1, 0, b'x', Type::Bool as u8, 2];
+        let error = |bytes: &[u8]| {
+            Reader::new(bytes)
+                .fields(3, FieldKind::State)
+                .err()
+                .unwrap()
+        };
+        assert_eq!(error(&invalid).message(), "invalid bool default");
+        invalid[4] = 0xff;
+        assert_eq!(error(&invalid).message(), "invalid UTF-8");
+        invalid[4] = b'x';
+        invalid[5] = Type::Number as u8;
+        invalid.truncate(6);
+        invalid.extend_from_slice(&f64::NAN.to_le_bytes());
+        assert_eq!(error(&invalid).message(), "non-finite number");
+    }
+
+    #[test]
+    fn input_defaults_are_typed_zero_and_state_defaults_preserve_exact_values() {
+        for (ty, zero) in [
+            (Type::Bool, Value::Bool(false)),
+            (Type::Int, Value::Int(0)),
+            (Type::Number, Value::Number(0.0)),
+        ] {
+            let input = Field::input("x".into(), ty);
+            assert_eq!(input.default_value(), zero);
+            if let Value::Number(number) = input.default_value() {
+                assert_eq!(number.to_bits(), 0);
+            }
+        }
+        for default in [
+            Value::Bool(true),
+            Value::Int(i32::MIN),
+            Value::Int(i32::MAX),
+            Value::Number(-0.0),
+            Value::Number(f64::from_bits(1)),
+            Value::Number(f64::MAX),
+        ] {
+            let state = Field::new("y".into(), default);
+            assert_eq!(state.value_type, default.value_type());
+            match (state.default_value(), default) {
+                (Value::Number(a), Value::Number(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+                (actual, expected) => assert_eq!(actual, expected),
+            }
+        }
+    }
+
+    #[test]
     fn operand_stack_preserves_types_and_number_bits_at_the_depth_limit() {
         let mut stack = ValueStack::new();
         let values = [
@@ -5470,11 +5665,7 @@ mod tests {
         let mut module = int_atomicity_module(1, 28);
         module.inputs = names
             .iter()
-            .map(|name| Field {
-                name: (*name).into(),
-                value_type: Type::Bool,
-                default: Value::Bool(false),
-            })
+            .map(|name| Field::input((*name).into(), Type::Bool))
             .collect();
         module.states.clear();
         module.strategies[0].transitions.clear();

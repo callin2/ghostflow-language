@@ -2013,6 +2013,7 @@ impl Engine {
         Ok((staged, out))
     }
 
+    #[inline(never)]
     fn civil_range(
         &self,
         site: u32,
@@ -2087,6 +2088,7 @@ impl Engine {
                 });
             }
         }
+        drop(seen);
         // No tzdb lives in the core. We can reject contradictions of facts already
         // observed in overlapping coverage, but cannot invent missing IANA rows.
         let previous = self.civil_rows.as_deref().unwrap_or_default();
@@ -2126,7 +2128,9 @@ impl Engine {
                 plans.push(active.clone());
             }
         }
-        plans.sort_by(|a, b| {
+        // Keys are unique, including any retained active plan. The key breaks
+        // ties between equal instants without a stable sort's scratch buffer.
+        plans.sort_unstable_by(|a, b| {
             a.planned_wall_ms
                 .cmp(&b.planned_wall_ms)
                 .then_with(|| a.occurrence_key.cmp(&b.occurrence_key))
@@ -2227,6 +2231,7 @@ impl Engine {
         self.stage_solar_with_dates(desc, clock, evidence, when, settings_fault, &[])
     }
 
+    #[inline(never)]
     pub fn stage_solar_with_dates(
         &self,
         desc: &ScheduleDescriptor,
@@ -2585,7 +2590,7 @@ impl Engine {
                 if let Some(duration) = range_duration_ms {
                     crate::context_vm::validate_utc_range_allow_empty(&starts, *duration)?;
                 }
-                updated.sort_by_key(|(key, _)| *key);
+                updated.sort_unstable_by_key(|(key, _)| *key);
                 self.slots = updated;
                 self.added_at_wall.retain(|key, _| keys.contains(key));
                 if let Some(days) = &mut self.consumed_days {
@@ -3014,6 +3019,7 @@ impl Engine {
         Ok(())
     }
 
+    #[inline(never)]
     fn periodic(
         &mut self,
         site: u32,
@@ -3237,6 +3243,7 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn tide(
         &mut self,
         site: u32,

@@ -379,6 +379,7 @@ impl SolarRuntime {
         Ok(staged)
     }
 
+    #[inline(never)]
     pub(crate) fn stage(
         &self,
         descriptors: &[PulseDescriptor],

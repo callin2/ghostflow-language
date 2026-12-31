@@ -28,7 +28,8 @@ fn blob(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
 }
 fn bindings(bindings: &[ProviderBinding]) -> Result<Vec<u8>> {
     let mut sorted: Vec<_> = bindings.iter().collect();
-    sorted.sort_by(|a, b| a.provider.cmp(&b.provider));
+    // Activation guarantees unique provider names.
+    sorted.sort_unstable_by(|a, b| a.provider.cmp(&b.provider));
     let mut out = Vec::new();
     append(&mut out, &(sorted.len() as u16).to_le_bytes())?;
     for binding in sorted {
