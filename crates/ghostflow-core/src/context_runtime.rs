@@ -10,6 +10,7 @@ use crate::{
     Error, Result, ResultTraceBuffer, Value,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[path = "context_checkpoint.rs"]
 mod checkpoint;
@@ -414,31 +415,60 @@ impl AccountingInput {
 
 #[derive(Clone)]
 pub(crate) struct ContextRuntime {
-    engines: Vec<Option<crate::context_schedule::Engine>>,
-    configs: Vec<ConfigStream>,
-    bindings: Vec<ProviderBinding>,
+    // Only Context descriptors have an engine. Scalar projections and the
+    // checkpoint still use the full, interleaved descriptor order.
+    engines: Vec<crate::context_schedule::Engine>,
+    configs: Arc<[ConfigStream]>,
+    bindings: Arc<[ProviderBinding]>,
     pub boot_epoch: u64,
     settings_revision: u64,
     last_event_position: Option<u64>,
-    event_ids: BTreeSet<String>,
+    // These histories can contain thousands of entries. Keep the committed
+    // copy until a scan actually adds an event or a new calendar revision.
+    event_ids: Arc<BTreeSet<String>>,
     sequential_operator: bool,
     restored_once: bool,
-    calendar_revisions: BTreeMap<(String, String), crate::work_calendar::WorkCalendarSnapshot>,
+    calendar_revisions: Arc<BTreeMap<(String, String), crate::work_calendar::WorkCalendarSnapshot>>,
     capacity: usize,
     clock: ScheduleClockGate,
 }
 
+fn schedules(descriptors: &[PulseDescriptor]) -> impl Iterator<Item = &ScheduleDescriptor> {
+    descriptors
+        .iter()
+        .filter_map(|descriptor| match descriptor {
+            PulseDescriptor::Context(d) => Some(d),
+            _ => None,
+        })
+}
+
 impl ContextRuntime {
+    // Both scan and restore produce each next engine independently. Copying
+    // the current engines here would duplicate their histories just to drop them.
+    fn stage_without_engines(&self, count: usize) -> Self {
+        Self {
+            engines: Vec::with_capacity(count),
+            configs: self.configs.clone(),
+            bindings: self.bindings.clone(),
+            boot_epoch: self.boot_epoch,
+            settings_revision: self.settings_revision,
+            last_event_position: self.last_event_position,
+            event_ids: self.event_ids.clone(),
+            sequential_operator: self.sequential_operator,
+            restored_once: self.restored_once,
+            calendar_revisions: self.calendar_revisions.clone(),
+            capacity: self.capacity,
+            clock: self.clock.clone(),
+        }
+    }
+
     fn preflight_consumers(
         &self,
         descriptors: &[PulseDescriptor],
         candidates: &[(usize, ConfigValue, u64)],
         trusted_wall_ms: Option<u64>,
     ) -> Result<()> {
-        for (descriptor, engine) in descriptors.iter().zip(&self.engines) {
-            let PulseDescriptor::Context(d) = descriptor else {
-                continue;
-            };
+        for (d, engine) in schedules(descriptors).zip(&self.engines) {
             let id = match &d.definition {
                 ScheduleDefinition::Periodic { every, .. } => every.id,
                 ScheduleDefinition::UtcRange {
@@ -469,10 +499,7 @@ impl ContextRuntime {
                 ConfigValue::Slots(slots) => SettingValue::SharedSlots(slots.clone()),
                 _ => return Err(invalid("missing setting payload for schedule")),
             };
-            engine
-                .as_ref()
-                .ok_or_else(|| invalid("context engine binding mismatch"))?
-                .preflight_setting(d, Some(&proposal), trusted_wall_ms)?;
+            engine.preflight_setting(d, Some(&proposal), trusted_wall_ms)?;
         }
         Ok(())
     }
@@ -522,7 +549,7 @@ impl crate::Runtime {
             return Err(invalid("sequential settings require fresh activation"));
         }
         context.sequential_operator = true;
-        for engine in context.engines.iter_mut().flatten() {
+        for engine in &mut context.engines {
             engine.enable_sequential_range();
         }
         Ok(())
@@ -538,7 +565,8 @@ impl crate::Runtime {
             .ok_or_else(|| invalid("missing module"))?;
         let mut target = self
             .context_runtime
-            .clone()
+            .as_deref()
+            .cloned()
             .ok_or_else(|| invalid("no context"))?;
         let n = target.configs.len();
         if self.next_tick != 1 || target.restored_once || !target.sequential_operator
@@ -547,9 +575,7 @@ impl crate::Runtime {
             || !desc[..n].iter().all(|d| matches!(d, PulseDescriptor::Config(_)))
             || !desc[n..].iter().all(|d| matches!(d, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::SolarContext { .. })))
         { return Err(invalid("expected fresh solar observer")); }
-        let mut base = target.clone();
-        base.engines.truncate(n);
-        let old = base.restored(&desc[..n], fingerprint, bytes)?;
+        let old = target.restored(&desc[..n], fingerprint, bytes)?;
         if old
             .configs
             .iter()
@@ -571,7 +597,8 @@ impl crate::Runtime {
             .ok_or_else(|| invalid("missing old context"))?;
         let mut to = self
             .context_runtime
-            .clone()
+            .as_deref()
+            .cloned()
             .ok_or_else(|| invalid("missing new context"))?;
         let module = self
             .module
@@ -592,13 +619,13 @@ impl crate::Runtime {
                 _ => true,
             })
         { return Err(invalid("incompatible settings migration")); }
-        for (src, dst) in from.configs.iter().zip(&mut to.configs) {
+        for (src, dst) in from.configs.iter().zip(to.configs.iter()) {
             if src.descriptor != dst.descriptor || src.descriptor.kind == 3 || src.current.is_err()
             {
                 return Err(invalid("incompatible scalar setting"));
             }
-            *dst = src.clone();
         }
+        to.configs = from.configs.clone();
         to.settings_revision = from.settings_revision;
         to.last_event_position = from.last_event_position;
         let bytes = to.snapshot(descriptors, module.fingerprint)?;
@@ -661,13 +688,11 @@ impl crate::Runtime {
 
     /// Read the committed live UTC Range view without reconstructing a journal.
     pub fn context_live_range(&self, site: u32) -> Option<crate::context_schedule::LiveRange<'_>> {
-        let index = self
-            .settings_descriptors()
-            .ok()?
-            .iter()
-            .position(|d| matches!(d, PulseDescriptor::Context(s) if s.site == site))?;
-        self.context_runtime.as_ref()?.engines[index]
+        let index = schedules(self.settings_descriptors().ok()?).position(|d| d.site == site)?;
+        self.context_runtime
             .as_ref()?
+            .engines
+            .get(index)?
             .live_range()
     }
 }
@@ -676,6 +701,26 @@ pub(crate) struct Stage {
     pub runtime: ContextRuntime,
     pub projections: Vec<[Value; 3]>,
     pub trace: Vec<Observation>,
+}
+
+impl Stage {
+    // The engine is large. Consume the result after its producer returns so
+    // the push does not add another engine-sized slot to the evaluator frame.
+    #[inline(never)]
+    fn push_schedule(
+        &mut self,
+        result: Result<(crate::context_schedule::Engine, Decision)>,
+    ) -> Result<()> {
+        let (next, decision) = result?;
+        self.runtime.engines.push(next);
+        self.projections.push([
+            Value::Bool(decision.due),
+            Value::Bool(decision.missed),
+            Value::Bool(decision.active),
+        ]);
+        self.trace.extend(decision.observations);
+        Ok(())
+    }
 }
 
 fn invalid(message: &str) -> Error {
@@ -737,7 +782,7 @@ impl ContextRuntime {
             }
         }
         let mut used = BTreeSet::new();
-        let mut engines = Vec::with_capacity(descriptors.len());
+        let mut engines = Vec::with_capacity(schedules(descriptors).count());
         for descriptor in descriptors {
             let requirement = match descriptor {
                 PulseDescriptor::Natural(d) => Some((
@@ -783,14 +828,13 @@ impl ContextRuntime {
                 }
                 used.insert(provider);
             }
-            engines.push(match descriptor {
-                PulseDescriptor::Context(d) => Some(crate::context_schedule::Engine::new(
+            if let PulseDescriptor::Context(d) = descriptor {
+                engines.push(crate::context_schedule::Engine::new(
                     d,
                     activation.boot_epoch,
                     activation.terminal_capacity,
-                )?),
-                _ => None,
-            });
+                )?);
+            }
         }
         if used.len() != activation.bindings.len() {
             return Err(invalid("unused provider activation binding"));
@@ -803,15 +847,16 @@ impl ContextRuntime {
                     PulseDescriptor::Config(d) => Some(ConfigStream::new(d.clone())),
                     _ => None,
                 })
-                .collect::<Result<_>>()?,
-            bindings: activation.bindings.clone(),
+                .collect::<Result<Vec<_>>>()?
+                .into(),
+            bindings: Arc::from(activation.bindings.as_slice()),
             boot_epoch: activation.boot_epoch,
             settings_revision: 0,
             last_event_position: None,
-            event_ids: BTreeSet::new(),
+            event_ids: Arc::default(),
             sequential_operator: false,
             restored_once: false,
-            calendar_revisions: BTreeMap::new(),
+            calendar_revisions: Arc::default(),
             capacity: activation.terminal_capacity,
             clock: ScheduleClockGate::new(9_007_199_254_740_991, activation.boot_epoch)?,
         })
@@ -825,15 +870,14 @@ impl ContextRuntime {
         let mut staged = self.clone();
         staged.clock.poll(clock)?;
         let mut observed = false;
-        for (descriptor, engine) in descriptors.iter().zip(&mut staged.engines) {
-            if !matches!(descriptor, PulseDescriptor::Context(c) if matches!(c.definition, ScheduleDefinition::UtcDaily { .. } | ScheduleDefinition::CivilPulse { .. }))
-            {
+        for (desc, engine) in schedules(descriptors).zip(&mut staged.engines) {
+            if !matches!(
+                desc.definition,
+                ScheduleDefinition::UtcDaily { .. } | ScheduleDefinition::CivilPulse { .. }
+            ) {
                 continue;
             }
             observed = true;
-            let (PulseDescriptor::Context(desc), Some(engine)) = (descriptor, engine) else {
-                return Err(invalid("UTC Daily schedule binding mismatch"));
-            };
             engine.observe_daily_paused(desc, clock)?;
         }
         if !observed {
@@ -889,9 +933,9 @@ impl ContextRuntime {
         position: u64,
     ) -> Result<Stage> {
         let mut staged = Stage {
-            runtime: self.clone(),
+            runtime: self.stage_without_engines(self.engines.len()),
             projections: Vec::with_capacity(descriptors.len()),
-            trace: Vec::new(),
+            trace: Vec::with_capacity(descriptors.len().saturating_sub(self.engines.len())),
         };
         staged.runtime.clock.poll(clock)?;
         let mut weekday_facts = BTreeMap::new();
@@ -1326,40 +1370,38 @@ impl ContextRuntime {
             } else if self.sequential_operator {
                 return Err(invalid("invalid operator settings payload"));
             }
+            let next_revision = self
+                .settings_revision
+                .checked_add(1)
+                .ok_or_else(|| invalid("settings revision exhausted"))?;
+            // Ticks without a settings event share the committed streams.
+            // Detach before writing so a later failure leaves them untouched.
+            let configs = Arc::make_mut(&mut staged.runtime.configs);
             if let Some(fault) = group_fault.or(explicit_fault) {
-                let next_revision = self
-                    .settings_revision
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("settings revision exhausted"))?;
-                for config in &mut staged.runtime.configs {
+                for config in configs {
                     if changes.contains(&config.descriptor.id) {
                         config.current = Err(fault);
                         config.emission_revision = next_revision;
                         config.application_position = Some(event.position);
                     }
                 }
-                staged.runtime.settings_revision = next_revision;
             } else {
-                let next_revision = self
-                    .settings_revision
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("settings revision exhausted"))?;
                 for (index, value, next_key) in candidates {
-                    let config = &mut staged.runtime.configs[index];
+                    let config = &mut configs[index];
                     config.current = Ok(value.clone());
                     config.emission_revision = next_revision;
                     config.application_position = Some(event.position);
                     config.last_success = value;
                     config.next_key = next_key;
                 }
-                staged.runtime.settings_revision = next_revision;
             }
+            staged.runtime.settings_revision = next_revision;
             staged.runtime.last_event_position = Some(event.position);
             if !self.sequential_operator {
-                staged.runtime.event_ids.insert(event.event_id.clone());
+                Arc::make_mut(&mut staged.runtime.event_ids).insert(event.event_id.clone());
             }
         }
-        for config in &staged.runtime.configs {
+        for config in staged.runtime.configs.iter() {
             config.project(inputs);
             staged.trace.push(Observation {
                 solar_fallback: None,
@@ -1530,7 +1572,8 @@ impl ContextRuntime {
                 context_revision: result.binding_revision.unwrap_or("").into(),
             });
         }
-        for (index, descriptor) in descriptors.iter().enumerate() {
+        let mut engines = self.engines.iter();
+        for descriptor in descriptors {
             if let PulseDescriptor::Context(d) = descriptor {
                 let at_evidence = ScheduleEvidence {
                     site: d.site,
@@ -1612,8 +1655,8 @@ impl ContextRuntime {
                 } else {
                     None
                 };
-                let engine = self.engines[index]
-                    .as_ref()
+                let engine = engines
+                    .next()
                     .ok_or_else(|| invalid("context engine binding mismatch"))?;
                 let dates: Vec<_> = facts
                     .scheduled_dates
@@ -1621,7 +1664,7 @@ impl ContextRuntime {
                     .filter(|fact| fact.site == d.site)
                     .cloned()
                     .collect();
-                let (next, decision) =
+                let result =
                     if let ScheduleDefinition::SolarContext { config_ids, .. } = &d.definition {
                         let fault = staged
                             .runtime
@@ -1635,9 +1678,9 @@ impl ContextRuntime {
                             .iter()
                             .find(|s| s.site == d.site)
                             .ok_or_else(|| invalid("missing Solar context facts"))?;
-                        engine.stage_solar_with_dates(d, clock, solar, when, fault, &dates)?
+                        engine.stage_solar_with_dates(d, clock, solar, when, fault, &dates)
                     } else if let Some(Err(fault)) = config.map(|c| &c.current) {
-                        engine.stage_settings_fault(d, clock, evidence, *fault)?
+                        engine.stage_settings_fault(d, clock, evidence, *fault)
                     } else {
                         engine.stage_with_dates(
                             d,
@@ -1648,18 +1691,15 @@ impl ContextRuntime {
                             change.as_ref(),
                             staged.runtime.settings_revision,
                             &dates,
-                        )?
+                        )
                     };
-                staged.runtime.engines[index] = Some(next);
-                staged.projections.push([
-                    Value::Bool(decision.due),
-                    Value::Bool(decision.missed),
-                    Value::Bool(decision.active),
-                ]);
-                staged.trace.extend(decision.observations);
+                staged.push_schedule(result)?;
             } else {
                 staged.projections.push([Value::Bool(false); 3]);
             }
+        }
+        if engines.next().is_some() {
+            return Err(invalid("context engine binding mismatch"));
         }
         Ok(staged)
     }
@@ -1686,7 +1726,7 @@ impl ContextRuntime {
             {
                 return Err(invalid("calendar revision capacity exceeded"));
             }
-            self.calendar_revisions.insert(key, snapshot.clone());
+            Arc::make_mut(&mut self.calendar_revisions).insert(key, snapshot.clone());
         }
         Ok(())
     }

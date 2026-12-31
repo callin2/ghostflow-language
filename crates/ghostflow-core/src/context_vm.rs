@@ -436,6 +436,9 @@ fn duration_setting(
     })
 }
 
+// These decoders have independent scratch space. Keep it out of the
+// prelude's frame even when the embedded build uses whole-program LTO.
+#[inline(never)]
 pub(crate) fn load_schedule(
     reader: &mut Reader<'_>,
     kind: u8,
@@ -1036,21 +1039,9 @@ mod calendar18_loader_tests {
             bytes.extend_from_slice(&index.to_le_bytes());
         }
         let mut fields = [
-            Field {
-                name: "__gf_calendar_7_ok".into(),
-                value_type: Type::Bool,
-                default: crate::Value::Bool(false),
-            },
-            Field {
-                name: "__gf_calendar_7_value".into(),
-                value_type: Type::Bool,
-                default: crate::Value::Bool(false),
-            },
-            Field {
-                name: "__gf_calendar_7_fault".into(),
-                value_type: Type::Number,
-                default: crate::Value::Number(0.0),
-            },
+            Field::input("__gf_calendar_7_ok".into(), Type::Bool),
+            Field::input("__gf_calendar_7_value".into(), Type::Bool),
+            Field::input("__gf_calendar_7_fault".into(), Type::Number),
         ];
         assert!(load_calendar(&mut Reader::new(&bytes), &fields).is_ok());
         fields[0].name = "host_permission".into();
@@ -1199,6 +1190,7 @@ pub(crate) fn load_natural(reader: &mut Reader<'_>, inputs: &[Field]) -> Result<
     })
 }
 
+#[inline(never)]
 pub(crate) fn load_accounting(
     reader: &mut Reader<'_>,
     inputs: &[Field],

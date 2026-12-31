@@ -479,6 +479,7 @@ impl TemporalRuntime {
             report: plan.report,
         })
     }
+    #[inline(never)]
     pub(crate) fn stage(
         &mut self,
         requirements: &TemporalRequirements,

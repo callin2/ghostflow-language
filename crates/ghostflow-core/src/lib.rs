@@ -108,6 +108,26 @@ pub enum Value {
 }
 
 impl Value {
+    // An operand stack slot or a module field already carries a type tag.
+    // Keep the payload separately, including the exact bits of signed zero.
+    #[inline(always)]
+    fn payload(self) -> u64 {
+        match self {
+            Self::Bool(v) => u64::from(v),
+            Self::Number(v) => v.to_bits(),
+            Self::Int(v) => u64::from(v as u32),
+        }
+    }
+
+    #[inline(always)]
+    fn from_payload(ty: Type, bits: u64) -> Self {
+        match ty {
+            Type::Bool => Self::Bool(bits != 0),
+            Type::Number => Self::Number(f64::from_bits(bits)),
+            Type::Int => Self::Int(bits as i32),
+        }
+    }
+
     pub fn value_type(self) -> Type {
         match self {
             Self::Bool(_) => Type::Bool,
@@ -119,11 +139,12 @@ impl Value {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
-    message: String,
+    message: Box<str>,
 }
 
 impl Error {
-    fn new(message: impl Into<String>) -> Self {
+    #[cold]
+    fn new(message: impl Into<Box<str>>) -> Self {
         Self {
             message: message.into(),
         }
@@ -162,8 +183,84 @@ impl Capability {
 struct Field {
     name: String,
     value_type: Type,
-    default: Value,
+    default_bits: u64,
+    // Decoded blocks keep a parallel array of slot numbers in the
+    // alignment padding. fields[i].by_name is the wire slot of the i-th
+    // lexicographic name; the fields themselves never change wire order.
+    by_name: u8,
 }
+
+const MAX_FIELDS: usize = if MAX_INPUTS > MAX_STATES {
+    MAX_INPUTS
+} else {
+    MAX_STATES
+};
+const _: () = assert!(MAX_FIELDS <= 256);
+
+fn insert_name(order: &mut [u8; MAX_FIELDS], prior: &[Field], name: &str) -> bool {
+    let slot = prior.len();
+    let Err(pos) =
+        order[..slot].binary_search_by(|&i| prior[usize::from(i)].name.as_str().cmp(name))
+    else {
+        return false;
+    };
+    order.copy_within(pos..slot, pos + 1);
+    order[pos] = slot as u8;
+    true
+}
+
+enum FieldKind {
+    Input,
+    State,
+}
+
+impl Field {
+    fn input(name: String, value_type: Type) -> Self {
+        Self {
+            name,
+            value_type,
+            default_bits: 0,
+            by_name: 0,
+        }
+    }
+
+    fn new(name: String, default: Value) -> Self {
+        Self {
+            name,
+            value_type: default.value_type(),
+            default_bits: default.payload(),
+            by_name: 0,
+        }
+    }
+
+    fn default_value(&self) -> Value {
+        Value::from_payload(self.value_type, self.default_bits)
+    }
+
+    fn set_order(fields: &mut [Self], order: &[u8; MAX_FIELDS]) {
+        for (field, &slot) in fields.iter_mut().zip(order) {
+            field.by_name = slot;
+        }
+    }
+
+    // Only fixtures can create or edit fields outside the bytecode reader.
+    #[cfg(test)]
+    fn index_fixture(fields: &mut [Self]) {
+        let mut order = [0; MAX_FIELDS];
+        for (i, field) in fields.iter().enumerate() {
+            assert!(insert_name(&mut order, &fields[..i], &field.name));
+        }
+        Self::set_order(fields, &order);
+    }
+
+    fn find(fields: &[Self], name: &str) -> Option<usize> {
+        fields
+            .binary_search_by(|f| fields[usize::from(f.by_name)].name.as_str().cmp(name))
+            .ok()
+            .map(|i| usize::from(fields[i].by_name))
+    }
+}
+
 #[derive(Clone)]
 struct Transition {
     state_index: usize,
@@ -205,9 +302,9 @@ pub struct Module {
     temporal: Option<temporal_vm::TemporalRequirements>,
     schedules: Option<schedule_vm::ScheduleRequirements>,
     true_fors: Option<true_for_vm::TrueForRequirements>,
-    objective: Option<objective_vm::ObjectiveDescriptor>,
-    resource_policy: Option<resource_constraints::Plan>,
-    continuous_resource: Option<continuous_resource::ContinuousResourcePlan>,
+    objective: Option<Box<objective_vm::ObjectiveDescriptor>>,
+    resource_policy: Option<Box<resource_constraints::Plan>>,
+    continuous_resource: Option<Box<continuous_resource::ContinuousResourcePlan>>,
     lifecycle: Option<LifecycleDescriptor>,
 }
 
@@ -326,7 +423,7 @@ impl Module {
             if !reader.finished() {
                 return Err(Error::new("trailing continuous wrapper bytes"));
             }
-            module.continuous_resource = Some(plan);
+            module.continuous_resource = Some(Box::new(plan));
             module.format_version = 25;
             module.fingerprint = fingerprint;
             module.bytecode_sha256 = bytecode_sha256;
@@ -348,7 +445,7 @@ impl Module {
             if !reader.finished() {
                 return Err(Error::new("trailing resource wrapper bytes"));
             }
-            module.resource_policy = Some(plan);
+            module.resource_policy = Some(Box::new(plan));
             module.format_version = 17;
             module.fingerprint = fingerprint;
             module.bytecode_sha256 = bytecode_sha256;
@@ -386,57 +483,9 @@ impl Module {
         let name = reader.string()?;
         let version = reader.u32()?;
 
-        let input_count = reader.u16()? as usize;
-        if input_count > MAX_INPUTS {
-            return Err(Error::new("input limit exceeded"));
-        }
-        let mut inputs = Vec::with_capacity(input_count);
-        let mut names = BTreeSet::new();
-        for _ in 0..input_count {
-            let name = reader.string()?;
-            if !names.insert(name.clone()) {
-                return Err(Error::new("duplicate input"));
-            }
-            let value_type = Type::from_byte(reader.u8()?, format_version)?;
-            let default = match value_type {
-                Type::Bool => Value::Bool(false),
-                Type::Number => Value::Number(0.0),
-                Type::Int => Value::Int(0),
-            };
-            inputs.push(Field {
-                name,
-                value_type,
-                default,
-            });
-        }
-
-        let state_count = reader.u16()? as usize;
-        if state_count > MAX_STATES {
-            return Err(Error::new("state limit exceeded"));
-        }
-        let mut states = Vec::with_capacity(state_count);
-        names.clear();
-        for _ in 0..state_count {
-            let name = reader.string()?;
-            if !names.insert(name.clone()) {
-                return Err(Error::new("duplicate state"));
-            }
-            let value_type = Type::from_byte(reader.u8()?, format_version)?;
-            let default = match value_type {
-                Type::Bool => match reader.u8()? {
-                    0 => Value::Bool(false),
-                    1 => Value::Bool(true),
-                    _ => return Err(Error::new("invalid bool default")),
-                },
-                Type::Number => Value::Number(reader.f64()?),
-                Type::Int => Value::Int(reader.i32()?),
-            };
-            states.push(Field {
-                name,
-                value_type,
-                default,
-            });
-        }
+        let inputs = reader.fields(format_version, FieldKind::Input)?;
+        let states = reader.fields(format_version, FieldKind::State)?;
+        let state_count = states.len();
 
         let has_prelude = format_version != 30 || features & 59 != 0;
         let mut temporal = if has_prelude
@@ -507,7 +556,7 @@ impl Module {
         }
         let mut has_int_expression = false;
         let mut strategies = Vec::with_capacity(strategy_count);
-        names.clear();
+        let mut names = BTreeSet::new();
         for _ in 0..strategy_count {
             let strategy_name = reader.string()?;
             if !names.insert(strategy_name.clone()) {
@@ -1065,7 +1114,7 @@ impl Module {
                     "objective target must bind a Temperature config Result",
                 ));
             }
-            Some(descriptor)
+            Some(Box::new(descriptor))
         } else {
             None
         };
@@ -1227,7 +1276,7 @@ impl Module {
     pub fn state_fields(&self) -> impl Iterator<Item = (&str, Type, Value)> {
         self.states
             .iter()
-            .map(|field| (field.name.as_str(), field.value_type, field.default))
+            .map(|field| (field.name.as_str(), field.value_type, field.default_value()))
     }
     pub fn output_fields(&self) -> impl Iterator<Item = (&str, Type)> {
         self.strategies
@@ -1258,7 +1307,7 @@ impl Module {
     }
 
     pub fn objective_requirements(&self) -> Option<&objective_vm::ObjectiveDescriptor> {
-        self.objective.as_ref()
+        self.objective.as_deref()
     }
 }
 
@@ -1355,15 +1404,27 @@ impl TickRecord {
     }
 }
 
+#[derive(Default)]
+struct TickScratch {
+    // Tentative next state followed by intent values, never exposed as committed.
+    values: Vec<Value>,
+    // The extra in-flight frame already accounted for by the temporal budget.
+    results: Vec<ResultTraceEvent>,
+}
+
 pub struct Runtime {
     instruction_witnesses_enabled: bool,
     module: Option<Module>,
     scan_driver_authorized: bool,
     capabilities: Vec<Capability>,
     active_strategy: Option<usize>,
-    inputs: Vec<Option<Value>>,
+    inputs: Vec<Value>,
+    supplied: [u32; MAX_INPUTS.div_ceil(32)],
     state: Vec<Value>,
-    safe_intents: NamedValues,
+    scratch: TickScratch,
+    // The last committed record owns the outputs. Installation and hot swap
+    // can keep history for replay while invalidating the live intents.
+    intents_live: bool,
     journal: VecDeque<TickRecord>,
     journal_capacity: usize,
     next_tick: u64,
@@ -1371,9 +1432,10 @@ pub struct Runtime {
     temporal: Option<temporal_runtime::TemporalRuntime>,
     true_for_runtime: Option<true_for_runtime::TrueForRuntime>,
     solar_runtime: Option<solar_runtime::SolarRuntime>,
-    context_runtime: Option<context_runtime::ContextRuntime>,
-    objective_runtime: Option<controller::Pid>,
-    resource_guard: Option<resource_constraints::Guard>,
+    // Allocate large optional engines once, only for modules that activate them.
+    context_runtime: Option<Box<context_runtime::ContextRuntime>>,
+    objective_runtime: Option<Box<controller::Pid>>,
+    resource_guard: Option<Box<resource_constraints::Guard>>,
     resource_lease: Option<resource_constraints::Lease>,
 }
 
@@ -1386,8 +1448,10 @@ impl Runtime {
             capabilities: vec![],
             active_strategy: None,
             inputs: vec![],
+            supplied: [0; MAX_INPUTS.div_ceil(32)],
             state: vec![],
-            safe_intents: BTreeMap::new(),
+            scratch: TickScratch::default(),
+            intents_live: false,
             journal: VecDeque::new(),
             journal_capacity: journal_capacity.clamp(1, 4096),
             next_tick: 1,
@@ -1432,26 +1496,27 @@ impl Runtime {
         self.solar_runtime = None;
         self.context_runtime = None;
         self.objective_runtime = None;
-        let old = if preserve_state {
-            self.named_state()
-        } else {
-            BTreeMap::new()
-        };
+        self.install_fields(&module, preserve_state);
+        self.active_strategy = None;
+        self.module = Some(module);
+        self.last_time_ms = None;
+    }
+    fn install_fields(&mut self, module: &Module, preserve_state: bool) {
         self.state = module
             .states
             .iter()
             .map(|f| {
-                old.get(&f.name)
-                    .copied()
+                preserve_state
+                    .then(|| self.state(&f.name))
+                    .flatten()
                     .filter(|v| v.value_type() == f.value_type)
-                    .unwrap_or(f.default)
+                    .unwrap_or_else(|| f.default_value())
             })
             .collect();
-        self.inputs = vec![None; module.inputs.len()];
-        self.safe_intents.clear();
-        self.active_strategy = None;
-        self.module = Some(module);
-        self.last_time_ms = None;
+        self.inputs = module.inputs.iter().map(Field::default_value).collect();
+        self.scratch = TickScratch::default();
+        self.clear_inputs();
+        self.intents_live = false;
     }
     pub fn hot_swap(&mut self, module: Module) -> Result<()> {
         if module.resource_policy.is_some()
@@ -1479,30 +1544,15 @@ impl Runtime {
                 return Err(Error::new("hot swap requires the same module identity"));
             }
             for field in &module.states {
-                if previous
-                    .states
-                    .iter()
-                    .any(|old| old.name == field.name && old.value_type != field.value_type)
+                if Field::find(&previous.states, &field.name)
+                    .is_some_and(|i| previous.states[i].value_type != field.value_type)
                 {
                     return Err(Error::new("state type change requires explicit migration"));
                 }
             }
         }
         let selected = select_strategy(&module, &self.capabilities)?;
-        let old = self.named_state();
-        let state = module
-            .states
-            .iter()
-            .map(|f| {
-                old.get(&f.name)
-                    .copied()
-                    .filter(|v| v.value_type() == f.value_type)
-                    .unwrap_or(f.default)
-            })
-            .collect();
-        self.inputs = vec![None; module.inputs.len()];
-        self.state = state;
-        self.safe_intents.clear();
+        self.install_fields(&module, true);
         self.active_strategy = Some(selected);
         self.module = Some(module);
         Ok(())
@@ -1517,8 +1567,10 @@ impl Runtime {
         self.temporal = None;
         self.module = None;
         self.inputs.clear();
+        self.scratch = TickScratch::default();
+        self.clear_inputs();
         self.state.clear();
-        self.safe_intents.clear();
+        self.intents_live = false;
         self.active_strategy = None;
     }
     pub fn clear_capabilities(&mut self) {
@@ -1591,7 +1643,7 @@ impl Runtime {
             .ok_or_else(|| Error::new("not a bound resource module"))?;
         let (guard, lease) = plan.activate(bytes, registry)?;
         self.activate_inner()?;
-        self.resource_guard = Some(guard);
+        self.resource_guard = Some(Box::new(guard));
         self.resource_lease = Some(lease);
         Ok(())
     }
@@ -1616,7 +1668,7 @@ impl Runtime {
             }) {
                 return Err(Error::new("objective requires numeric actuator capability"));
             }
-            self.objective_runtime = Some(controller::Pid::new(objective.config)?);
+            self.objective_runtime = Some(Box::new(controller::Pid::new(objective.config)?));
         }
         self.active_strategy = Some(selected);
         Ok(())
@@ -1700,8 +1752,8 @@ impl Runtime {
                 controller::Pid::new(objective.config)
             })
             .transpose()?;
-        self.objective_runtime = objective_runtime;
-        self.context_runtime = Some(runtime);
+        self.objective_runtime = objective_runtime.map(Box::new);
+        self.context_runtime = Some(Box::new(runtime));
         self.active_strategy = Some(selected);
         Ok(())
     }
@@ -1737,12 +1789,12 @@ impl Runtime {
             .schedules
             .as_ref()
             .ok_or_else(|| Error::new("no UTC Daily context requirements"))?;
-        let staged = self
+        let runtime = self
             .context_runtime
-            .as_ref()
-            .ok_or_else(|| Error::new("no context runtime"))?
-            .stage_daily_paused(&requirements.strategies[selected].schedules, clock)?;
-        self.context_runtime = Some(staged);
+            .as_deref_mut()
+            .ok_or_else(|| Error::new("no context runtime"))?;
+        *runtime =
+            runtime.stage_daily_paused(&requirements.strategies[selected].schedules, clock)?;
         Ok(())
     }
 
@@ -1830,16 +1882,15 @@ impl Runtime {
             .schedules
             .as_ref()
             .ok_or_else(|| Error::new("no context requirements"))?;
-        let restored = self
+        let runtime = self
             .context_runtime
-            .as_ref()
-            .ok_or_else(|| Error::new("no context runtime"))?
-            .restored(
-                &requirements.strategies[selected].schedules,
-                module.fingerprint,
-                bytes,
-            )?;
-        self.context_runtime = Some(restored);
+            .as_deref_mut()
+            .ok_or_else(|| Error::new("no context runtime"))?;
+        *runtime = runtime.restored(
+            &requirements.strategies[selected].schedules,
+            module.fingerprint,
+            bytes,
+        )?;
         Ok(())
     }
     /// Export bounded durable Solar terminal identities for the exact Program.
@@ -2305,19 +2356,14 @@ impl Runtime {
             .module
             .as_ref()
             .ok_or_else(|| Error::new("no module installed"))?;
-        let i = m
-            .inputs
-            .iter()
-            .position(|f| f.name == name)
+        let i = Field::find(&m.inputs, name)
             .ok_or_else(|| Error::new(format!("unknown input {name}")))?;
-        if matches!(m.format_version, CONTEXT_FORMATS!())
-            && (name.starts_with("__gf_natural_")
-                || name.starts_with("__gf_calendar_")
-                || matches!(m.format_version, 26 | 30) && name.starts_with("__gf_weekday_")
-                || name.starts_with("__gf_accounting_")
-                || (matches!(m.format_version, CONTEXT_FORMATS!())
-                    && name.starts_with("__gf_config_")))
-        {
+        self.assign_input_at(i, value)
+    }
+
+    fn assign_input_at(&mut self, i: usize, value: Value) -> Result<()> {
+        let m = self.module.as_ref().expect("resolved input");
+        if provider_input(m.format_version, &m.inputs[i].name) {
             return Err(Error::new(
                 "Rust provider projections are not caller inputs",
             ));
@@ -2328,7 +2374,8 @@ impl Runtime {
         if matches!(value,Value::Number(v) if !v.is_finite()) {
             return Err(Error::new("non-finite input"));
         }
-        self.inputs[i] = Some(value);
+        self.inputs[i] = value;
+        self.supplied[i / 32] |= 1 << (i % 32);
         Ok(())
     }
     pub fn tick(&mut self) -> Result<&TickRecord> {
@@ -2357,6 +2404,8 @@ impl Runtime {
     pub fn tick_with_resource_binding(&mut self, bytes: &[u8]) -> Result<&TickRecord> {
         self.tick_inner(None, None, Some(bytes))
     }
+    // Keep the optional stage functions out of the common scan frame.
+    // Inlining their scratch space together is costly on Xtensa.
     fn tick_inner(
         &mut self,
         solar: Option<(
@@ -2411,25 +2460,17 @@ impl Runtime {
             .active_strategy
             .ok_or_else(|| Error::new("runtime is not active"))?;
         let strategy = &m.strategies[si];
-        let mut iv: Vec<Value> = self
-            .inputs
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                if matches!(m.format_version, CONTEXT_FORMATS!())
-                    && (m.inputs[i].name.starts_with("__gf_natural_")
-                        || m.inputs[i].name.starts_with("__gf_calendar_")
-                        || matches!(m.format_version, 26 | 30)
-                            && m.inputs[i].name.starts_with("__gf_weekday_")
-                        || m.inputs[i].name.starts_with("__gf_accounting_")
-                        || (matches!(m.format_version, CONTEXT_FORMATS!())
-                            && m.inputs[i].name.starts_with("__gf_config_")))
-                {
-                    return Ok(m.inputs[i].default);
+        // Reuse the latched values as the evaluation slice. Only the presence
+        // bits authorize caller values; provider slots start fresh on retries.
+        let iv = self.inputs.as_mut_slice();
+        for (i, field) in m.inputs.iter().enumerate() {
+            if self.supplied[i / 32] & (1 << (i % 32)) == 0 {
+                if !provider_input(m.format_version, &field.name) {
+                    return Err(Error::new(format!("missing input {}", field.name)));
                 }
-                v.ok_or_else(|| Error::new(format!("missing input {}", m.inputs[i].name)))
-            })
-            .collect::<Result<_>>()?;
+                iv[i] = field.default_value();
+            }
+        }
         let clock = m
             .inputs
             .iter()
@@ -2455,12 +2496,20 @@ impl Runtime {
             .next_tick
             .checked_add(1)
             .ok_or_else(|| Error::new("tick counter exhausted"))?;
-        let mut next = self.state.clone();
+        self.scratch.values.resize(
+            self.state.len() + strategy.intents.len(),
+            Value::Bool(false),
+        );
+        let (next, outputs) = self.scratch.values.split_at_mut(self.state.len());
+        next.copy_from_slice(&self.state);
         let mut result_trace = ResultTraceBuffer {
-            events: Vec::new(),
+            events: std::mem::take(&mut self.scratch.results),
             bound: strategy.result_trace_bound,
         };
         if self.temporal.is_some() || self.true_for_runtime.is_some() {
+            if result_trace.events.capacity() > strategy.result_trace_bound {
+                result_trace.events = Vec::new();
+            }
             result_trace
                 .events
                 .try_reserve_exact(strategy.result_trace_bound)
@@ -2469,7 +2518,7 @@ impl Runtime {
                 return Err(Error::new("temporal-budget-exceeded"));
             }
         }
-        let context_stage = if let Some(runtime) = &self.context_runtime {
+        let mut context_stage = if let Some(runtime) = &self.context_runtime {
             let (snapshot, facts) = context.ok_or_else(|| Error::new("missing context frame"))?;
             let temporal = m
                 .temporal
@@ -2491,7 +2540,7 @@ impl Runtime {
                 &requirements.strategies[si].schedules,
                 snapshot,
                 facts,
-                &mut iv,
+                iv,
                 &self.state,
                 &mut result_trace,
                 m.fingerprint,
@@ -2504,12 +2553,12 @@ impl Runtime {
             (Some(descriptor), Some(runtime)) => Some(descriptor.stage(
                 runtime,
                 clock.ok_or_else(|| Error::new("objective requires monotonic clock"))? as u64,
-                &iv,
+                iv,
             )?),
             (None, None) => None,
             _ => return Err(Error::new("objective runtime binding mismatch")),
         };
-        let solar_stage = if let Some(runtime) = &self.solar_runtime {
+        let mut solar_stage = if let Some(runtime) = &self.solar_runtime {
             let (snapshot, facts) = solar.expect("checked solar inputs");
             let temporal = m.temporal.as_ref().expect("solar clock binding");
             if temporal_runtime::exact(iv[usize::from(temporal.now_input)])?
@@ -2524,7 +2573,7 @@ impl Runtime {
                 &m.schedules.as_ref().expect("solar descriptors").strategies[si].schedules,
                 snapshot,
                 facts,
-                &iv,
+                iv,
                 &self.state,
                 &mut result_trace,
             )?)
@@ -2543,7 +2592,7 @@ impl Runtime {
             let window_trace = if let Some(temporal) = &mut self.temporal {
                 temporal.stage(
                     m.temporal.as_ref().expect("activated temporal module"),
-                    &iv,
+                    iv,
                     &self.state,
                     &mut result_trace,
                 )?
@@ -2562,7 +2611,7 @@ impl Runtime {
                         epoch: temporal_runtime::exact(iv[usize::from(temporal.time_epoch_input)])?,
                         now_ms: temporal_runtime::exact(iv[usize::from(temporal.now_input)])?,
                     },
-                    &iv,
+                    iv,
                 )?
             } else {
                 Vec::new()
@@ -2578,7 +2627,7 @@ impl Runtime {
             for t in &strategy.transitions {
                 next[t.state_index] = eval_expression_with_preludes(
                     &t.expression,
-                    &iv,
+                    iv,
                     &self.state,
                     None,
                     &mut result_trace,
@@ -2587,8 +2636,7 @@ impl Runtime {
                     schedule_projections,
                 )?;
             }
-            let mut requested = BTreeMap::new();
-            for intent in &strategy.intents {
+            for (intent, output) in strategy.intents.iter().zip(outputs.iter_mut()) {
                 let mut steps = Vec::new();
                 if instruction_witnesses.is_some() {
                     steps
@@ -2597,9 +2645,9 @@ impl Runtime {
                 }
                 let value = eval_expression_with_witnesses(
                     &intent.expression,
-                    &iv,
+                    iv,
                     &self.state,
-                    Some(&next),
+                    Some(next),
                     &mut result_trace,
                     projections,
                     true_for_projections,
@@ -2607,7 +2655,7 @@ impl Runtime {
                     instruction_witnesses.as_ref().map(|_| &mut steps),
                 )?;
                 debug_assert_eq!(value.value_type(), intent.value_type);
-                requested.insert(intent.name.clone(), value);
+                *output = value;
                 if let Some(witnesses) = &mut instruction_witnesses {
                     witnesses.push(IntentWitness {
                         name: intent.name.clone(),
@@ -2615,9 +2663,9 @@ impl Runtime {
                     });
                 }
             }
-            Ok((requested, window_trace, true_for_trace))
+            Ok((window_trace, true_for_trace))
         })();
-        let (mut requested, window_trace, true_for_trace) = match evaluated {
+        let (window_trace, true_for_trace) = match evaluated {
             Ok(values) => values,
             Err(error) => {
                 if let Some(temporal) = &mut self.temporal {
@@ -2629,18 +2677,39 @@ impl Runtime {
                 return Err(error);
             }
         };
+        // Resource admission and continuous projection can still fail. Keep
+        // the previous record intact for those paths. For ordinary scans only
+        // infallible safety projection and commit remain, so reuse both maps.
+        let mut recycle = if self.resource_guard.is_none()
+            && m.continuous_resource.is_none()
+            && self.journal.len() == self.journal_capacity
+        {
+            self.journal.front_mut()
+        } else {
+            None
+        };
+        let (requested, safe) = if let Some(old) = recycle.as_deref_mut() {
+            (
+                std::mem::take(&mut old.requested_intents),
+                std::mem::take(&mut old.safe_intents),
+            )
+        } else {
+            Default::default()
+        };
+        let intents = |map| update_intents(map, &strategy.intents, outputs);
+        let mut requested = intents(requested);
+        let mut safe = intents(safe);
         if let (Some(descriptor), Some(stage)) = (&m.objective, &objective_stage) {
-            requested.insert(
-                descriptor.output.clone(),
-                Value::Number(stage.result.requested_percent),
-            );
+            let value = Value::Number(stage.result.requested_percent);
+            requested.insert(descriptor.output.clone(), value);
+            safe.insert(descriptor.output.clone(), value);
         }
-        let (mut safe, faults, safety_trace) = apply_safety(requested.clone(), &m.constraints);
+        let (mut safe, faults, safety_trace) = project_safety(safe, &m.constraints, recycle);
         let mut resource_trace = vec![];
         let resource_stage = if let Some(guard) = &self.resource_guard {
             let (stage, projected, trace) =
-                guard.stage(&named(&m.inputs, &iv), &requested, &safe)?;
-            if apply_safety(projected.clone(), &m.constraints).0 != projected {
+                guard.stage(&named(&m.inputs, iv), &requested, &safe)?;
+            if violates_safety(&projected, &m.constraints) {
                 return Err(Error::new(
                     "resource projection conflicts with local constraints",
                 ));
@@ -2659,24 +2728,42 @@ impl Runtime {
         }
         let continuous_resource_trace = if let Some(plan) = &m.continuous_resource {
             let (continuous_requested, continuous_safe, decisions) =
-                plan.stage(&iv, &self.state, self.next_tick, &mut result_trace)?;
+                plan.stage(iv, &self.state, self.next_tick, &mut result_trace)?;
             requested = continuous_requested;
             safe = continuous_safe;
             decisions
         } else {
             vec![]
         };
+        // All fallible evaluation is complete. Only now may we recycle the
+        // oldest record. A one-record device journal never needs a second slot.
+        let (mut name, inputs, before, after) = if self.journal.len() == self.journal_capacity {
+            let old = self.journal.pop_front().expect("full nonempty journal");
+            // A retained journal may include a different strategy or module.
+            // Keep only this strategy's buffer for the next evaluation.
+            if old.module_fingerprint == m.fingerprint && old.strategy == strategy.name {
+                self.scratch.results = old.result_trace;
+                self.scratch.results.clear();
+            }
+            (old.strategy, old.inputs, old.state_before, old.state_after)
+        } else {
+            if self.journal_capacity == 1 {
+                self.journal.reserve_exact(1);
+            }
+            Default::default()
+        };
+        name.clone_from(&strategy.name);
         let rec = TickRecord {
             continuous_resource_trace,
             resource_trace,
             module_fingerprint: m.fingerprint,
             tick: self.next_tick,
-            strategy: strategy.name.clone(),
-            inputs: named(&m.inputs, &iv),
-            state_before: named(&m.states, &self.state),
-            state_after: named(&m.states, &next),
+            strategy: name,
+            inputs: update_snapshot(inputs, &m.inputs, iv),
+            state_before: update_snapshot(before, &m.states, &self.state),
+            state_after: update_snapshot(after, &m.states, next),
             requested_intents: requested,
-            safe_intents: safe.clone(),
+            safe_intents: safe,
             faults,
             safety_trace,
             result_trace: result_trace.events,
@@ -2684,11 +2771,11 @@ impl Runtime {
             window_trace,
             true_for_trace,
             schedule_trace: solar_stage
-                .as_ref()
-                .map_or_else(Vec::new, |stage| stage.trace.clone()),
+                .as_mut()
+                .map_or_else(Vec::new, |stage| std::mem::take(&mut stage.trace)),
             context_trace: context_stage
-                .as_ref()
-                .map_or_else(Vec::new, |stage| stage.trace.clone()),
+                .as_mut()
+                .map_or_else(Vec::new, |stage| std::mem::take(&mut stage.trace)),
         };
         if let Some(temporal) = &mut self.temporal {
             temporal.commit(
@@ -2712,20 +2799,20 @@ impl Runtime {
                 .commit(stage);
         }
         if let Some(stage) = context_stage {
-            self.context_runtime = Some(stage.runtime);
+            *self
+                .context_runtime
+                .as_deref_mut()
+                .expect("context runtime") = stage.runtime;
         }
         self.next_tick = next_tick;
         if let Some(stage) = resource_stage {
-            self.resource_guard = Some(stage);
+            *self.resource_guard.as_deref_mut().expect("resource guard") = stage;
         }
         self.last_time_ms = clock.or(self.last_time_ms);
-        self.state = next;
-        self.safe_intents = safe;
-        self.inputs.fill(None);
+        self.state.copy_from_slice(next);
+        self.intents_live = true;
+        self.clear_inputs();
         self.journal.push_back(rec);
-        while self.journal.len() > self.journal_capacity {
-            self.journal.pop_front();
-        }
         Ok(self.journal.back().expect("inserted"))
     }
 
@@ -2753,17 +2840,17 @@ impl Runtime {
         self.tick()
     }
     pub fn clear_inputs(&mut self) {
-        self.inputs.fill(None);
+        self.supplied.fill(0);
     }
     pub fn state(&self, name: &str) -> Option<Value> {
         let m = self.module.as_ref()?;
-        m.states
-            .iter()
-            .position(|f| f.name == name)
-            .map(|i| self.state[i])
+        Field::find(&m.states, name).map(|i| self.state[i])
     }
     pub fn intent(&self, name: &str) -> Option<Value> {
-        self.safe_intents.get(name).copied()
+        if !self.intents_live {
+            return None;
+        }
+        self.journal.back()?.safe_intents.get(name).copied()
     }
     pub fn journal(&self) -> &VecDeque<TickRecord> {
         &self.journal
@@ -2793,7 +2880,6 @@ impl Runtime {
             .journal
             .iter()
             .find(|r| r.tick == tick)
-            .cloned()
             .ok_or_else(|| Error::new("tick not retained"))?;
         if r.module_fingerprint != m.fingerprint {
             return Err(Error::new("rewind requires the recorded module version"));
@@ -2813,16 +2899,16 @@ impl Runtime {
             temporal.restore_tick(tick)?;
         }
         self.state = restored_state;
-        self.safe_intents = r.safe_intents;
-        while self.journal.back().is_some_and(|x| x.tick > tick) {
-            self.journal.pop_back();
-        }
-        self.next_tick = tick + 1;
         self.last_time_ms = match r.inputs.get("__gf_now_ms") {
             Some(Value::Number(value)) => Some(*value),
             _ => None,
         };
-        self.inputs.fill(None);
+        while self.journal.back().is_some_and(|x| x.tick > tick) {
+            self.journal.pop_back();
+        }
+        self.intents_live = true;
+        self.next_tick = tick + 1;
+        self.clear_inputs();
         Ok(())
     }
     /// Compare retained inputs from the earliest retained checkpoint under a
@@ -3080,12 +3166,56 @@ impl Runtime {
         records.extend(replay.journal);
         Ok(records)
     }
-    fn named_state(&self) -> NamedValues {
-        self.module
-            .as_ref()
-            .map(|m| named(&m.states, &self.state))
-            .unwrap_or_default()
+}
+
+fn provider_input(format_version: u16, name: &str) -> bool {
+    matches!(format_version, CONTEXT_FORMATS!())
+        && (name.starts_with("__gf_natural_")
+            || name.starts_with("__gf_calendar_")
+            || matches!(format_version, 26 | 30) && name.starts_with("__gf_weekday_")
+            || name.starts_with("__gf_accounting_")
+            || name.starts_with("__gf_config_"))
+}
+
+fn update_intents(mut snapshot: NamedValues, fields: &[Intent], values: &[Value]) -> NamedValues {
+    // Retained history can span a hot swap, even with the same field count.
+    debug_assert_eq!(fields.len(), values.len());
+    if snapshot.len() == fields.len() {
+        for (field, value) in fields.iter().zip(values) {
+            let Some(slot) = snapshot.get_mut(&field.name) else {
+                snapshot.clear();
+                break;
+            };
+            *slot = *value;
+        }
+    } else {
+        snapshot.clear();
     }
+    if snapshot.is_empty() {
+        for (field, value) in fields.iter().zip(values) {
+            snapshot.insert(field.name.clone(), *value);
+        }
+    }
+    snapshot
+}
+
+fn update_snapshot(mut snapshot: NamedValues, fields: &[Field], values: &[Value]) -> NamedValues {
+    debug_assert_eq!(fields.len(), values.len());
+    // Zip the two name-ordered sequences. A hot swap can change the keys
+    // without changing the field count, so check the names before reuse.
+    if snapshot.len() == fields.len() {
+        for ((name, value), field) in snapshot.iter_mut().zip(fields) {
+            let slot = usize::from(field.by_name);
+            if *name != fields[slot].name {
+                drop(snapshot);
+                return named(fields, values);
+            }
+            *value = values[slot];
+        }
+        return snapshot;
+    }
+    drop(snapshot);
+    named(fields, values)
 }
 
 fn named(fields: &[Field], values: &[Value]) -> NamedValues {
@@ -3126,20 +3256,22 @@ fn select_strategy_bound(m: &Module, caps: &[Capability]) -> Result<usize> {
         .map(|x| x.0)
         .ok_or_else(|| Error::new("no device strategy matches capabilities"))
 }
-fn trace_names(constraint: &Constraint) -> Vec<String> {
-    constraint
-        .names
-        .iter()
-        .take(SAFETY_TRACE_MAX_NAMES)
-        .cloned()
-        .collect()
+fn trace_names(constraint: &Constraint) -> &[String] {
+    &constraint.names[..constraint.names.len().min(SAFETY_TRACE_MAX_NAMES)]
 }
 
-fn trace_values(values: &NamedValues, names: &[String]) -> NamedValues {
-    names
-        .iter()
-        .filter_map(|name| values.get(name).map(|value| (name.clone(), *value)))
-        .collect()
+fn trace_values(snapshot: &mut NamedValues, values: &NamedValues, names: &[String]) {
+    // Reused records have the same names. The loader requires each member
+    // to be a Boolean intent of every strategy.
+    for name in names {
+        if let Some(value) = values.get(name) {
+            if let Some(slot) = snapshot.get_mut(name) {
+                *slot = *value;
+            } else {
+                snapshot.insert(name.clone(), *value);
+            }
+        }
+    }
 }
 
 fn constraint_kind(constraint: &Constraint) -> &'static str {
@@ -3150,101 +3282,183 @@ fn constraint_kind(constraint: &Constraint) -> &'static str {
     }
 }
 
-fn constraint_blocked(values: &NamedValues, constraint: &Constraint) -> Vec<String> {
+// The currently true members of this slice must be switched off together.
+// Borrow the rule; do not clone names or mutate the snapshot during a round.
+fn blocking_group<'a>(values: &NamedValues, constraint: &'a Constraint) -> &'a [String] {
     let on = |name: &String| matches!(values.get(name), Some(Value::Bool(true)));
     if constraint.kind == 1 || constraint.kind == 3 {
         if on(&constraint.names[0]) && !constraint.names[1..].iter().any(on) {
-            return vec![constraint.names[0].clone()];
+            return &constraint.names[..1];
         }
-    } else if constraint.names.iter().filter(|name| on(name)).count() > 1 {
-        return constraint
-            .names
-            .iter()
-            .filter(|name| on(name))
-            .cloned()
-            .collect();
+    } else if constraint
+        .names
+        .iter()
+        .filter(|name| on(name))
+        .nth(1)
+        .is_some()
+    {
+        return &constraint.names;
     }
-    vec![]
+    &[]
 }
 
+// Each violation forces at least one true output off. The first round alone
+// therefore tells us whether a resource projection is already stable.
+fn violates_safety(values: &NamedValues, constraints: &[Constraint]) -> bool {
+    constraints
+        .iter()
+        .any(|c| !blocking_group(values, c).is_empty())
+}
+
+impl SafetyTraceConstraint {
+    fn record_violation(&mut self, round: usize, values: &NamedValues, group: &[String]) {
+        let violation = self
+            .first_violation
+            .get_or_insert_with(|| SafetyTraceViolation {
+                round,
+                values: NamedValues::new(),
+                blocked: Vec::new(),
+            });
+        violation.round = round;
+        trace_values(&mut violation.values, values, &self.names);
+        let mut n = 0;
+        for name in group.iter().take(SAFETY_TRACE_MAX_NAMES) {
+            if matches!(values.get(name), Some(Value::Bool(true))) {
+                if let Some(slot) = violation.blocked.get_mut(n) {
+                    slot.clone_from(name);
+                } else {
+                    violation.blocked.push(name.clone());
+                }
+                n += 1;
+            }
+        }
+        violation.blocked.truncate(n);
+    }
+}
+
+fn format_fault(message: &mut String, c: &Constraint) {
+    message.clear();
+    let (names, separator) = if c.kind == 1 || c.kind == 3 {
+        message.push_str("requires:");
+        message.push_str(&c.names[0]);
+        message.push(':');
+        (&c.names[1..], '|')
+    } else {
+        message.push_str("mutex:");
+        (&c.names[..], ',')
+    };
+    for (i, name) in names.iter().enumerate() {
+        if i != 0 {
+            message.push(separator);
+        }
+        message.push_str(name);
+    }
+}
+
+#[cfg(test)]
 fn apply_safety(
-    mut values: NamedValues,
+    values: NamedValues,
     constraints: &[Constraint],
 ) -> (NamedValues, Vec<String>, SafetyTrace) {
-    let mut faults = BTreeSet::new();
-    let mut trace = SafetyTrace {
-        constraints: constraints
+    project_safety(values, constraints, None)
+}
+
+#[inline(never)]
+fn project_safety(
+    mut values: NamedValues,
+    constraints: &[Constraint],
+    recycle: Option<&mut TickRecord>,
+) -> (NamedValues, Vec<String>, SafetyTrace) {
+    let (mut faults, mut records) = recycle
+        .map(|old| {
+            (
+                std::mem::take(&mut old.faults),
+                std::mem::take(&mut old.safety_trace.constraints),
+            )
+        })
+        .unwrap_or_default();
+    let mut fault_count = 0;
+    let traced = &constraints[..constraints.len().min(SAFETY_TRACE_MAX_CONSTRAINTS)];
+    if records.len() != traced.len()
+        || records.iter().zip(traced).any(|(record, rule)| {
+            record.kind != constraint_kind(rule) || record.names != trace_names(rule)
+        })
+    {
+        records = traced
             .iter()
-            .take(SAFETY_TRACE_MAX_CONSTRAINTS)
             .enumerate()
-            .map(|(index, constraint)| {
-                let names = trace_names(constraint);
-                SafetyTraceConstraint {
-                    index,
-                    kind: constraint_kind(constraint),
-                    names: names.clone(),
-                    first_violation: None,
-                    final_evaluation: SafetyTraceFinal {
-                        round: 0,
-                        values: trace_values(&values, &names),
-                        satisfied: false,
-                    },
-                }
+            .map(|(index, constraint)| SafetyTraceConstraint {
+                index,
+                kind: constraint_kind(constraint),
+                names: trace_names(constraint).to_vec(),
+                first_violation: None,
+                final_evaluation: SafetyTraceFinal {
+                    round: 0,
+                    values: NamedValues::new(),
+                    satisfied: false,
+                },
             })
-            .collect(),
-    };
+            .collect();
+    }
     // Every round reads one candidate snapshot. Only true -> false is possible.
+    // Keep the common single blocking group inline. Simultaneous violations
+    // still see exactly the same values, independent of constraint order.
+    let mut additional = Vec::new();
     for round in 0..=values.len() {
-        let mut blocked = BTreeSet::new();
+        let mut first = None;
         for (index, c) in constraints.iter().enumerate() {
-            let rule_blocked = constraint_blocked(&values, c);
-            if let Some(record) = trace.constraints.get_mut(index) {
-                if !rule_blocked.is_empty() && record.first_violation.is_none() {
-                    record.first_violation = Some(SafetyTraceViolation {
-                        round,
-                        values: trace_values(&values, &record.names),
-                        blocked: rule_blocked
-                            .iter()
-                            .filter(|name| record.names.contains(name))
-                            .cloned()
-                            .collect(),
-                    });
+            let group = blocking_group(&values, c);
+            if group.is_empty() {
+                if round == 0 {
+                    if let Some(record) = records.get_mut(index) {
+                        record.first_violation = None;
+                    }
                 }
+                continue;
             }
-            if c.kind == 1 || c.kind == 3 {
-                if !rule_blocked.is_empty() {
-                    blocked.insert(c.names[0].clone());
-                    faults.insert(format!(
-                        "requires:{}:{}",
-                        c.names[0],
-                        c.names[1..].join("|")
-                    ));
-                }
-            } else if !rule_blocked.is_empty() {
-                blocked.extend(rule_blocked);
-                faults.insert(format!("mutex:{}", c.names.join(",")));
+            if first.is_none() {
+                first = Some(group);
+            } else {
+                additional.push(group);
             }
+            // A rule can block only once: this round turns its target (or
+            // every active mutex member) off for the remainder of the scan.
+            if let Some(record) = records.get_mut(index) {
+                record.record_violation(round, &values, group);
+            }
+            if fault_count == faults.len() {
+                faults.push(String::new());
+            }
+            format_fault(&mut faults[fault_count], c);
+            fault_count += 1;
         }
-        if blocked.is_empty() {
-            for (index, c) in constraints
-                .iter()
-                .enumerate()
-                .take(SAFETY_TRACE_MAX_CONSTRAINTS)
-            {
-                let record = &mut trace.constraints[index];
-                record.final_evaluation = SafetyTraceFinal {
-                    round,
-                    values: trace_values(&values, &record.names),
-                    satisfied: constraint_blocked(&values, c).is_empty(),
-                };
+        let Some(first) = first else {
+            for record in &mut records {
+                let final_state = &mut record.final_evaluation;
+                final_state.round = round;
+                trace_values(&mut final_state.values, &values, &record.names);
+                final_state.satisfied = true;
             }
             break;
-        }
-        for name in blocked {
-            values.insert(name, Value::Bool(false));
+        };
+        for group in std::iter::once(first).chain(additional.drain(..)) {
+            for name in group {
+                if let Some(Value::Bool(on)) = values.get_mut(name) {
+                    *on = false;
+                }
+            }
         }
     }
-    (values, faults.into_iter().collect(), trace)
+    faults.truncate(fault_count);
+    faults.sort_unstable();
+    faults.dedup();
+    (
+        values,
+        faults,
+        SafetyTrace {
+            constraints: records,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -3721,6 +3935,19 @@ struct ResultTraceBuffer {
     bound: usize,
 }
 
+impl ResultTraceBuffer {
+    // The journal and the next tick may both retain a high-water mark.
+    // Limit geometric growth to 50% beyond the small initial allocations,
+    // and never request more slots than the verified instruction count.
+    // Temporal programs reserve their full budget before evaluation.
+    #[cold]
+    fn grow(&mut self) {
+        let used = self.events.len();
+        let extra = (used / 2).max(4).min(self.bound - used);
+        self.events.reserve_exact(extra);
+    }
+}
+
 #[cfg(test)]
 fn eval_expression(
     code: &[u8],
@@ -3782,55 +4009,44 @@ fn eval_expression_with_witnesses(
     mut witnesses: Option<&mut Vec<InstructionWitness>>,
 ) -> Result<Value> {
     let mut r = Reader::new(code);
-    let mut s = [Value::Bool(false); MAX_STACK];
-    let mut n = 0;
+    let mut stack = ValueStack::new();
     while !r.finished() {
         let pc = r.at;
         let mut branch_end = None;
         match r.u8()? {
             1 => {
                 let b = r.u8()?;
-                value_push(&mut s, &mut n, Value::Bool(b != 0))?
+                stack.push(Value::Bool(b != 0))?
             }
             2 => {
                 let v = r.f64()?;
-                value_push(&mut s, &mut n, Value::Number(v))?
+                stack.push(Value::Number(v))?
             }
             3 => {
                 let i = r.u16()? as usize;
-                value_push(
-                    &mut s,
-                    &mut n,
-                    *inputs.get(i).ok_or_else(|| Error::new("input range"))?,
-                )?
+                stack.push(*inputs.get(i).ok_or_else(|| Error::new("input range"))?)?
             }
             4 => {
                 let i = r.u16()? as usize;
-                value_push(
-                    &mut s,
-                    &mut n,
-                    *state.get(i).ok_or_else(|| Error::new("state range"))?,
-                )?
+                stack.push(*state.get(i).ok_or_else(|| Error::new("state range"))?)?
             }
             5 => {
                 let i = r.u16()? as usize;
-                value_push(
-                    &mut s,
-                    &mut n,
+                stack.push(
                     *next
                         .and_then(|x| x.get(i))
                         .ok_or_else(|| Error::new("next range"))?,
                 )?
             }
             10 => {
-                let Value::Bool(a) = value_pop(&s, &mut n)? else {
+                let Value::Bool(a) = stack.pop()? else {
                     return Err(Error::new("not type"));
                 };
-                value_push(&mut s, &mut n, Value::Bool(!a))?
+                stack.push(Value::Bool(!a))?
             }
             op @ 13..=17 => {
-                let b = value_pop(&s, &mut n)?;
-                let a = value_pop(&s, &mut n)?;
+                let b = stack.pop()?;
+                let a = stack.pop()?;
                 let v = match (op, a, b) {
                     (13, x, y) => Value::Bool(x == y),
                     (14, Value::Number(x), Value::Number(y)) => Value::Bool(x < y),
@@ -3843,11 +4059,11 @@ fn eval_expression_with_witnesses(
                     (17, Value::Int(x), Value::Int(y)) => Value::Bool(x >= y),
                     _ => return Err(Error::new("binary types")),
                 };
-                value_push(&mut s, &mut n, v)?
+                stack.push(v)?
             }
             op @ 19..=22 => {
-                let right = value_pop(&s, &mut n)?;
-                let left = value_pop(&s, &mut n)?;
+                let right = stack.pop()?;
+                let left = stack.pop()?;
                 let (Value::Number(left), Value::Number(right)) = (left, right) else {
                     return Err(Error::new("arithmetic expects numbers"));
                 };
@@ -3864,24 +4080,24 @@ fn eval_expression_with_witnesses(
                 if !value.is_finite() {
                     return Err(Error::new("non-finite arithmetic result"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             23 => {
                 let value = r.i32()?;
-                value_push(&mut s, &mut n, Value::Int(value))?;
+                stack.push(Value::Int(value))?;
             }
             24 => {
-                let Value::Int(value) = value_pop(&s, &mut n)? else {
+                let Value::Int(value) = stack.pop()? else {
                     return Err(Error::new("integer negation expects Int"));
                 };
                 let value = value
                     .checked_neg()
                     .ok_or_else(|| Error::new("integer-overflow"))?;
-                value_push(&mut s, &mut n, Value::Int(value))?;
+                stack.push(Value::Int(value))?;
             }
             op @ 25..=29 => {
-                let right = value_pop(&s, &mut n)?;
-                let left = value_pop(&s, &mut n)?;
+                let right = stack.pop()?;
+                let left = stack.pop()?;
                 let (Value::Int(left), Value::Int(right)) = (left, right) else {
                     return Err(Error::new("integer arithmetic expects Int operands"));
                 };
@@ -3898,13 +4114,13 @@ fn eval_expression_with_witnesses(
                     _ => unreachable!(),
                 }
                 .ok_or_else(|| Error::new("integer-overflow"))?;
-                value_push(&mut s, &mut n, Value::Int(value))?;
+                stack.push(Value::Int(value))?;
             }
             op @ 30..=31 => {
                 let target = r.jump_target()?;
                 branch_end = Some(r.at);
                 let jump = if op == 30 {
-                    let Value::Bool(condition) = value_pop(&s, &mut n)? else {
+                    let Value::Bool(condition) = stack.pop()? else {
                         return Err(Error::new("branch condition must be Bool"));
                     };
                     !condition
@@ -3916,16 +4132,16 @@ fn eval_expression_with_witnesses(
                 }
             }
             op @ 32..=47 => {
-                value_push(&mut s, &mut n, Value::Number(f64::from(op - 32)))?;
+                stack.push(Value::Number(f64::from(op - 32)))?;
             }
             48 => {
-                let Value::Int(value) = value_pop(&s, &mut n)? else {
+                let Value::Int(value) = stack.pop()? else {
                     return Err(Error::new("conversion operand type"));
                 };
-                value_push(&mut s, &mut n, Value::Number(f64::from(value)))?;
+                stack.push(Value::Number(f64::from(value)))?;
             }
             op @ 49..=53 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("conversion operand type"));
                 };
                 if op == 49 && value.fract() != 0.0 {
@@ -3942,10 +4158,10 @@ fn eval_expression_with_witnesses(
                 if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&rounded) {
                     return Err(Error::new("integer-conversion-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Int(rounded as i32))?;
+                stack.push(Value::Int(rounded as i32))?;
             }
             54 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("Duration guard expects Number"));
                 };
                 if !value.is_finite()
@@ -3954,10 +4170,10 @@ fn eval_expression_with_witnesses(
                 {
                     return Err(Error::new("duration-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             55 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("DateTime guard expects Number"));
                 };
                 if !value.is_finite()
@@ -3966,16 +4182,16 @@ fn eval_expression_with_witnesses(
                 {
                     return Err(Error::new("datetime-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             60 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("Percent guard expects Number"));
                 };
                 if !value.is_finite() || !(0.0..=100.0).contains(&value) {
                     return Err(Error::new("percent-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             57 => {
                 let slot = usize::from(r.u16()?);
@@ -3985,7 +4201,7 @@ fn eval_expression_with_witnesses(
                     .and_then(|window| window.get(field))
                     .copied()
                     .ok_or_else(|| Error::new("temporal projection unavailable"))?;
-                value_push(&mut s, &mut n, value)?;
+                stack.push(value)?;
             }
             58 => {
                 let slot = usize::from(r.u16()?);
@@ -3995,7 +4211,7 @@ fn eval_expression_with_witnesses(
                     .and_then(|schedule| schedule.get(field))
                     .copied()
                     .ok_or_else(|| Error::new("schedule projection unavailable"))?;
-                value_push(&mut s, &mut n, value)?;
+                stack.push(value)?;
             }
             59 => {
                 let slot = usize::from(r.u16()?);
@@ -4005,14 +4221,14 @@ fn eval_expression_with_witnesses(
                     .and_then(|signal| signal.get(field))
                     .copied()
                     .ok_or_else(|| Error::new("true_for projection unavailable"))?;
-                value_push(&mut s, &mut n, value)?;
+                stack.push(value)?;
             }
             56 => {
                 let site = r.u32()?;
-                let Value::Number(origin) = value_pop(&s, &mut n)? else {
+                let Value::Number(origin) = stack.pop()? else {
                     return Err(Error::new("Result trace metadata expects Number"));
                 };
-                let Value::Number(choice) = value_pop(&s, &mut n)? else {
+                let Value::Number(choice) = stack.pop()? else {
                     return Err(Error::new("Result trace metadata expects Number"));
                 };
                 if !origin.is_finite()
@@ -4024,8 +4240,11 @@ fn eval_expression_with_witnesses(
                 {
                     return Err(Error::new("result-trace-out-of-range"));
                 }
-                if site == 0 || n == 0 || trace.events.len() >= trace.bound {
+                if site == 0 || stack.len == 0 || trace.events.len() >= trace.bound {
                     return Err(Error::new("Result trace instruction bound exceeded"));
+                }
+                if trace.events.len() == trace.events.capacity() {
+                    trace.grow();
                 }
                 trace.events.push(ResultTraceEvent {
                     site,
@@ -4043,30 +4262,56 @@ fn eval_expression_with_witnesses(
                 pc,
                 end: branch_end.unwrap_or(r.at),
                 next_pc: r.at,
-                value: n.checked_sub(1).map(|index| s[index]),
+                value: stack.len.checked_sub(1).map(|index| stack.value(index)),
             });
         }
     }
-    if n != 1 {
+    if stack.len != 1 {
         return Err(Error::new("expression result count"));
     }
-    Ok(s[0])
+    Ok(stack.value(0))
 }
-fn value_push(s: &mut [Value; MAX_STACK], n: &mut usize, v: Value) -> Result<()> {
-    if *n >= MAX_STACK {
-        return Err(Error::new("stack limit"));
+
+// A Value array pads each tag to the alignment of f64. Keep tags separate so
+// all 128 operands fit in 9 bytes each without unaligned loads or heap storage.
+struct ValueStack {
+    bits: [u64; MAX_STACK],
+    types: [Type; MAX_STACK],
+    len: usize,
+}
+
+impl ValueStack {
+    fn new() -> Self {
+        Self {
+            bits: [0; MAX_STACK],
+            types: [Type::Bool; MAX_STACK],
+            len: 0,
+        }
     }
-    s[*n] = v;
-    *n += 1;
-    Ok(())
-}
-fn value_pop(s: &[Value; MAX_STACK], n: &mut usize) -> Result<Value> {
-    if *n == 0 {
-        return Err(Error::new("stack underflow"));
+
+    fn push(&mut self, value: Value) -> Result<()> {
+        if self.len >= MAX_STACK {
+            return Err(Error::new("stack limit"));
+        }
+        self.types[self.len] = value.value_type();
+        self.bits[self.len] = value.payload();
+        self.len += 1;
+        Ok(())
     }
-    *n -= 1;
-    Ok(s[*n])
+
+    fn value(&self, index: usize) -> Value {
+        Value::from_payload(self.types[index], self.bits[index])
+    }
+
+    fn pop(&mut self) -> Result<Value> {
+        self.len = self
+            .len
+            .checked_sub(1)
+            .ok_or_else(|| Error::new("stack underflow"))?;
+        Ok(self.value(self.len))
+    }
 }
+
 fn verify_query(code: &[u8], format_version: u16) -> Result<()> {
     eval_query(code, &[], format_version).map(|_| ())
 }
@@ -4077,8 +4322,8 @@ fn eval_query(code: &[u8], caps: &[Capability], format_version: u16) -> Result<b
     while !r.finished() {
         match r.u8()? {
             1 => {
-                let kind = r.string()?;
-                let name = r.string()?;
+                let kind = r.identifier()?;
+                let name = r.identifier()?;
                 let ty = Type::from_byte(r.u8()?, format_version)?;
                 if n >= MAX_STACK {
                     return Err(Error::new("query stack"));
@@ -4131,6 +4376,49 @@ struct Reader<'a> {
     at: usize,
 }
 impl<'a> Reader<'a> {
+    // Keep names in bytecode order. Only the single-byte slot numbers are
+    // sorted, so duplicate detection never needs a second copy of a name.
+    #[inline(never)]
+    fn fields(&mut self, format_version: u16, kind: FieldKind) -> Result<Vec<Field>> {
+        let (limit, overflow, duplicate) = match kind {
+            FieldKind::Input => (MAX_INPUTS, "input limit exceeded", "duplicate input"),
+            FieldKind::State => (MAX_STATES, "state limit exceeded", "duplicate state"),
+        };
+        let count = self.u16()? as usize;
+        if count > limit {
+            return Err(Error::new(overflow));
+        }
+        let mut by_name = [0u8; MAX_FIELDS];
+        let mut fields: Vec<Field> = Vec::with_capacity(count);
+        for _ in 0..count {
+            let name = self.identifier()?;
+            if !insert_name(&mut by_name, &fields, name) {
+                return Err(Error::new(duplicate));
+            }
+            let ty = Type::from_byte(self.u8()?, format_version)?;
+            let field = match kind {
+                FieldKind::Input => Field::input(name.to_owned(), ty),
+                FieldKind::State => {
+                    let default = match ty {
+                        Type::Bool => match self.u8()? {
+                            0 => Value::Bool(false),
+                            1 => Value::Bool(true),
+                            _ => return Err(Error::new("invalid bool default")),
+                        },
+                        Type::Number => Value::Number(self.f64()?),
+                        Type::Int => Value::Int(self.i32()?),
+                    };
+                    Field::new(name.to_owned(), default)
+                }
+            };
+            fields.push(field);
+        }
+        // Duplicate detection already built the name index in wire slots.
+        // Keep it with the immutable module across installs and hot swaps.
+        Field::set_order(&mut fields, &by_name);
+        Ok(fields)
+    }
+
     fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, at: 0 }
     }
@@ -4179,12 +4467,15 @@ impl<'a> Reader<'a> {
         }
         Ok(v)
     }
-    fn string(&mut self) -> Result<String> {
+    fn identifier(&mut self) -> Result<&'a str> {
         let n = self.u16()? as usize;
         if n == 0 || n > 128 {
             return Err(Error::new("identifier byte limit"));
         }
-        String::from_utf8(self.take(n)?.to_vec()).map_err(|_| Error::new("invalid UTF-8"))
+        std::str::from_utf8(self.take(n)?).map_err(|_| Error::new("invalid UTF-8"))
+    }
+    fn string(&mut self) -> Result<String> {
+        self.identifier().map(str::to_owned)
     }
     fn blob(&mut self) -> Result<Vec<u8>> {
         let n = self.u32()? as usize;
@@ -4409,11 +4700,7 @@ mod tests {
 
     #[test]
     fn duration_guard_verifies_profile_and_preserves_only_valid_milliseconds() {
-        let input = Field {
-            name: "value".into(),
-            value_type: Type::Number,
-            default: Value::Number(0.0),
-        };
+        let input = Field::input("value".into(), Type::Number);
         let code = [3, 0, 0, 54];
         assert_eq!(
             verify_expression(&code, &[input.clone()], &[], false, 3).unwrap(),
@@ -4455,11 +4742,7 @@ mod tests {
 
     #[test]
     fn datetime_guard_verifies_profile_and_preserves_only_valid_epoch_milliseconds() {
-        let input = Field {
-            name: "value".into(),
-            value_type: Type::Number,
-            default: Value::Number(0.0),
-        };
+        let input = Field::input("value".into(), Type::Number);
         let code = [3, 0, 0, 55];
         assert_eq!(
             verify_expression(&code, &[input.clone()], &[], false, 3).unwrap(),
@@ -4515,7 +4798,7 @@ mod tests {
         first_transition.extend(expression_int(1));
         first_transition.push(25);
         let second_transition = vec![4, 1, 0, 3, 0, 0, second_opcode];
-        Module {
+        let mut module = Module {
             budget: None,
             fingerprint: 85,
             bytecode_sha256: [0; 32],
@@ -4529,22 +4812,10 @@ mod tests {
             lifecycle: None,
             name: "int-atomicity".into(),
             version: 1,
-            inputs: vec![Field {
-                name: "rhs".into(),
-                value_type: Type::Int,
-                default: Value::Int(0),
-            }],
+            inputs: vec![Field::input("rhs".into(), Type::Int)],
             states: vec![
-                Field {
-                    name: "first".into(),
-                    value_type: Type::Int,
-                    default: Value::Int(10),
-                },
-                Field {
-                    name: "second".into(),
-                    value_type: Type::Int,
-                    default: Value::Int(second_default),
-                },
+                Field::new("first".into(), Value::Int(10)),
+                Field::new("second".into(), Value::Int(second_default)),
             ],
             strategies: vec![Strategy {
                 result_trace_bound: 0,
@@ -4568,7 +4839,9 @@ mod tests {
                 }],
             }],
             constraints: vec![],
-        }
+        };
+        Field::index_fixture(&mut module.states);
+        module
     }
     #[test]
     fn int_arithmetic_is_exact_with_signed_division_and_remainder() {
@@ -4958,13 +5231,13 @@ mod tests {
     }
     #[test]
     fn safety_trace_records_mutex_and_satisfied_false_target() {
-        let mutex_initial = [("a", true), ("b", true)]
+        let mutex_initial = [("a", true), ("idle", false), ("b", true)]
             .into_iter()
             .map(|(name, value)| (name.into(), Value::Bool(value)))
             .collect();
         let mutex = vec![Constraint {
             kind: 2,
-            names: vec!["a".into(), "b".into()],
+            names: vec!["a".into(), "idle".into(), "b".into()],
         }];
         let (_, _, mutex_trace) = apply_safety(mutex_initial, &mutex);
         let mutex_rule = &mutex_trace.constraints[0];
@@ -5057,8 +5330,8 @@ mod tests {
         runtime.tick().unwrap();
         assert_eq!(runtime.intent("pump"), Some(Value::Bool(true)));
         let mut bad = module.clone();
-        bad.states[0].value_type = Type::Number;
-        bad.states[0].default = Value::Number(0.0);
+        bad.states[0] = Field::new(bad.states[0].name.clone(), Value::Number(0.0));
+        Field::index_fixture(&mut bad.states);
         assert!(runtime.hot_swap(bad).is_err());
         assert_eq!(runtime.state("watering"), Some(Value::Bool(true)));
         assert_eq!(runtime.intent("pump"), Some(Value::Bool(true)));
@@ -5111,11 +5384,10 @@ mod tests {
     #[test]
     fn monotonic_input_failure_is_atomic() {
         let mut module = Module::load(MODULE).unwrap();
-        module.inputs.push(Field {
-            name: "__gf_now_ms".into(),
-            value_type: Type::Number,
-            default: Value::Number(0.0),
-        });
+        module
+            .inputs
+            .push(Field::input("__gf_now_ms".into(), Type::Number));
+        Field::index_fixture(&mut module.inputs);
         let mut runtime = Runtime::new(8);
         runtime.install(module, false);
         for name in ["pump", "valve"] {
@@ -5168,7 +5440,9 @@ mod tests {
         assert_eq!(r.intent("pump"), Some(Value::Bool(true)));
         r.hot_swap(module.clone()).unwrap();
         assert_eq!(r.state("watering"), Some(Value::Bool(true)));
+        assert_eq!(r.intent("pump"), None);
         r.rewind(1).unwrap();
+        assert_eq!(r.intent("pump"), Some(Value::Bool(true)));
         let caps = [
             Capability::new("actuator", "pump", Type::Bool),
             Capability::new("actuator", "valve", Type::Bool),
@@ -5176,5 +5450,340 @@ mod tests {
         ];
         let ghost = r.replay(module, &caps, 1).unwrap();
         assert_eq!(ghost[0].strategy, "control");
+    }
+
+    #[test]
+    fn failed_tick_keeps_the_only_record_and_replacement_drops_old_field_names() {
+        let mut module = int_atomicity_module(12, 28);
+        let mut runtime = Runtime::new(1);
+        runtime.install(module.clone(), false);
+        runtime.activate().unwrap();
+        runtime.set_input("rhs", Value::Int(3)).unwrap();
+        let original = runtime.tick().unwrap().to_json();
+        runtime.set_input("rhs", Value::Int(0)).unwrap();
+        assert_eq!(
+            runtime.tick().unwrap_err().message(),
+            "integer-division-by-zero"
+        );
+        assert_eq!(runtime.journal().back().unwrap().to_json(), original);
+        module.fingerprint += 1;
+        module.inputs[0].name = "divisor".into();
+        module.strategies[0].intents[0].name = "replacement".into();
+        let old_state = std::mem::replace(&mut module.states[0].name, "renamed".into());
+        Field::index_fixture(&mut module.states);
+        runtime.hot_swap(module).unwrap();
+        runtime.set_input("divisor", Value::Int(2)).unwrap();
+        let record = runtime.tick().unwrap();
+        assert_eq!(record.tick, 2);
+        assert_eq!(record.inputs["divisor"], Value::Int(2));
+        assert!(!record.inputs.contains_key("rhs"));
+        for intents in [&record.requested_intents, &record.safe_intents] {
+            assert_eq!(intents["replacement"], Value::Int(11));
+            assert!(!intents.contains_key("first"));
+        }
+        for snapshot in [&record.state_before, &record.state_after] {
+            assert!(snapshot.contains_key("renamed"));
+            assert!(!snapshot.contains_key(&old_state));
+        }
+    }
+
+    #[test]
+    fn indexed_snapshots_and_state_migration_follow_names_across_reordering() {
+        let mut module = int_atomicity_module(60, 28);
+        module.inputs.push(Field::input("aux".into(), Type::Int));
+        Field::index_fixture(&mut module.inputs);
+        let mut runtime = Runtime::new(1);
+        runtime.install(module.clone(), false);
+        runtime.activate().unwrap();
+        runtime.set_input("aux", Value::Int(91)).unwrap();
+        runtime.set_input("rhs", Value::Int(3)).unwrap();
+        let first = runtime.tick().unwrap();
+        assert_eq!(first.inputs["aux"], Value::Int(91));
+        assert_eq!(first.state_after["first"], Value::Int(11));
+        assert_eq!(first.state_after["second"], Value::Int(20));
+
+        module.inputs.swap(0, 1);
+        module.states.swap(0, 1);
+        Field::index_fixture(&mut module.inputs);
+        Field::index_fixture(&mut module.states);
+        module.fingerprint += 1;
+        runtime.hot_swap(module.clone()).unwrap();
+        assert_eq!(runtime.state("first"), Some(Value::Int(11)));
+        assert_eq!(runtime.state("second"), Some(Value::Int(20)));
+        assert_eq!(runtime.state("absent"), None);
+        runtime.set_input("rhs", Value::Int(37)).unwrap();
+        runtime.set_input("aux", Value::Int(11)).unwrap();
+        let record = runtime.tick().unwrap();
+        assert_eq!(record.inputs["rhs"], Value::Int(37));
+        assert_eq!(record.inputs["aux"], Value::Int(11));
+        assert_eq!(record.state_before["first"], Value::Int(11));
+        assert_eq!(record.state_before["second"], Value::Int(20));
+        assert_eq!(record.state_after["first"], Value::Int(1));
+        assert_eq!(record.state_after["second"], Value::Int(21));
+
+        module.states[0] = Field::new("second".into(), Value::Number(-0.0));
+        Field::index_fixture(&mut module.states);
+        runtime.install(module.clone(), true);
+        assert_eq!(runtime.state("first"), Some(Value::Int(1)));
+        let Some(Value::Number(n)) = runtime.state("second") else {
+            panic!("new type")
+        };
+        assert_eq!(n.to_bits(), (-0.0f64).to_bits());
+        runtime.install(module, false);
+        assert_eq!(runtime.state("first"), Some(Value::Int(10)));
+    }
+
+    #[test]
+    fn field_decoder_preserves_wire_slots_and_rejects_invalid_or_duplicate_entries() {
+        for (kind, limit, duplicate, overflow) in [
+            (
+                FieldKind::Input,
+                MAX_INPUTS,
+                "duplicate input",
+                "input limit exceeded",
+            ),
+            (
+                FieldKind::State,
+                MAX_STATES,
+                "duplicate state",
+                "state limit exceeded",
+            ),
+        ] {
+            let state = matches!(kind, FieldKind::State);
+            let decode = |bytes: &[u8]| {
+                let mut reader = Reader::new(bytes);
+                let fields = reader.fields(
+                    3,
+                    if state {
+                        FieldKind::State
+                    } else {
+                        FieldKind::Input
+                    },
+                )?;
+                assert!(reader.finished());
+                Ok::<_, Error>(fields)
+            };
+            let count = limit as u16;
+            assert_eq!(
+                decode(&(count + 1).to_le_bytes()).err().unwrap().message(),
+                overflow
+            );
+            let mut bytes = count.to_le_bytes().to_vec();
+            let mut names = vec![];
+            for i in 0..limit {
+                let name = format!("{}{:03}", "n".repeat(125), i * 71 % limit);
+                bytes.extend_from_slice(&128u16.to_le_bytes());
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.push(Type::Int as u8);
+                if state {
+                    bytes.extend_from_slice(&(-(i as i32)).to_le_bytes());
+                }
+                names.push(name);
+            }
+            let fields = decode(&bytes).unwrap();
+            assert_eq!(fields.len(), limit);
+            for (i, field) in fields.iter().enumerate() {
+                assert_eq!(field.name, names[i]);
+                assert_eq!(Field::find(&fields, &names[i]), Some(i));
+                assert_eq!(
+                    field.default_value(),
+                    Value::Int(if state { -(i as i32) } else { 0 })
+                );
+            }
+            let last = bytes.len() - if state { 5 } else { 1 };
+            bytes.truncate(last);
+            bytes[last - 128..].copy_from_slice(names[0].as_bytes());
+            // A duplicate is diagnosed before reading its type or default.
+            assert_eq!(decode(&bytes).err().unwrap().message(), duplicate);
+        }
+        let mut invalid = vec![1, 0, 1, 0, b'x', Type::Bool as u8, 2];
+        let error = |bytes: &[u8]| {
+            Reader::new(bytes)
+                .fields(3, FieldKind::State)
+                .err()
+                .unwrap()
+        };
+        assert_eq!(error(&invalid).message(), "invalid bool default");
+        invalid[4] = 0xff;
+        assert_eq!(error(&invalid).message(), "invalid UTF-8");
+        invalid[4] = b'x';
+        invalid[5] = Type::Number as u8;
+        invalid.truncate(6);
+        invalid.extend_from_slice(&f64::NAN.to_le_bytes());
+        assert_eq!(error(&invalid).message(), "non-finite number");
+    }
+
+    #[test]
+    fn input_defaults_are_typed_zero_and_state_defaults_preserve_exact_values() {
+        for (ty, zero) in [
+            (Type::Bool, Value::Bool(false)),
+            (Type::Int, Value::Int(0)),
+            (Type::Number, Value::Number(0.0)),
+        ] {
+            let input = Field::input("x".into(), ty);
+            assert_eq!(input.default_value(), zero);
+            if let Value::Number(number) = input.default_value() {
+                assert_eq!(number.to_bits(), 0);
+            }
+        }
+        for default in [
+            Value::Bool(true),
+            Value::Int(i32::MIN),
+            Value::Int(i32::MAX),
+            Value::Number(-0.0),
+            Value::Number(f64::from_bits(1)),
+            Value::Number(f64::MAX),
+        ] {
+            let state = Field::new("y".into(), default);
+            assert_eq!(state.value_type, default.value_type());
+            match (state.default_value(), default) {
+                (Value::Number(a), Value::Number(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+                (actual, expected) => assert_eq!(actual, expected),
+            }
+        }
+    }
+
+    #[test]
+    fn operand_stack_preserves_types_and_number_bits_at_the_depth_limit() {
+        let mut stack = ValueStack::new();
+        let values = [
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Int(i32::MIN),
+            Value::Int(i32::MAX),
+            Value::Int(-1),
+            Value::Number(-0.0),
+            Value::Number(f64::from_bits(1)),
+            Value::Number(f64::MAX),
+        ];
+        for index in 0..MAX_STACK {
+            stack.push(values[index % values.len()]).unwrap();
+        }
+        assert_eq!(
+            stack.push(Value::Int(1)).unwrap_err().message(),
+            "stack limit"
+        );
+        for index in (0..MAX_STACK).rev() {
+            let actual = stack.pop().unwrap();
+            let expected = values[index % values.len()];
+            match (actual, expected) {
+                (Value::Number(a), Value::Number(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+                _ => assert_eq!(actual, expected),
+            }
+        }
+        assert_eq!(stack.pop().unwrap_err().message(), "stack underflow");
+    }
+
+    #[test]
+    fn recycled_safety_evidence_matches_full_history_across_faults_and_hot_swap() {
+        let names = ["pump", "left", "right", "other", "permit"];
+        let mut module = int_atomicity_module(1, 28);
+        module.inputs = names
+            .iter()
+            .map(|name| Field::input((*name).into(), Type::Bool))
+            .collect();
+        Field::index_fixture(&mut module.inputs);
+        module.states.clear();
+        module.strategies[0].transitions.clear();
+        module.strategies[0].intents = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Intent {
+                name: (*name).into(),
+                value_type: Type::Bool,
+                expression: vec![3, i as u8, 0],
+            })
+            .collect();
+        module.constraints = vec![
+            Constraint {
+                kind: 3,
+                names: vec!["pump".into(), "left".into(), "right".into()],
+            },
+            Constraint {
+                kind: 2,
+                names: vec!["left".into(), "right".into(), "other".into()],
+            },
+            Constraint {
+                kind: 1,
+                names: vec!["left".into(), "permit".into()],
+            },
+        ];
+        module.constraints.push(module.constraints[2].clone());
+        let mut device = Runtime::new(1);
+        let mut history = Runtime::new(128);
+        for runtime in [&mut device, &mut history] {
+            runtime.install(module.clone(), false);
+            runtime.activate().unwrap();
+        }
+        for epoch in 0..2 {
+            if epoch == 1 {
+                module.fingerprint += 1;
+                module.constraints.reverse();
+                module.constraints[2].names.swap(0, 2);
+                device.hot_swap(module.clone()).unwrap();
+                history.hot_swap(module.clone()).unwrap();
+            }
+            for mask in (0..32).chain((0..32).rev()) {
+                for (i, name) in names.iter().enumerate() {
+                    let value = Value::Bool(mask & (1 << i) != 0);
+                    device.set_input(name, value).unwrap();
+                    history.set_input(name, value).unwrap();
+                }
+                let record = device.tick().unwrap();
+                let expected = history.tick().unwrap();
+                assert_eq!(record.to_json(), expected.to_json(), "mask {mask}");
+                assert!(record.faults.windows(2).all(|w| w[0] < w[1]));
+                assert!(!violates_safety(&record.safe_intents, &module.constraints));
+                if mask == 3 {
+                    assert_eq!(
+                        record.faults,
+                        ["requires:left:permit", "requires:pump:left|right"]
+                    );
+                    assert_eq!(record.safe_intents["pump"], Value::Bool(false));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_result_traces_reuse_storage_without_overwriting_the_last_commit_on_error() {
+        let mut module = int_atomicity_module(12, 28);
+        module.format_version = 3;
+        let strategy = &mut module.strategies[0];
+        let expression = &mut strategy.transitions[0].expression;
+        for site in 1..=97_u32 {
+            expression.push(2);
+            expression.extend(3_f64.to_le_bytes());
+            expression.push(2);
+            expression.extend(f64::from(site + 100).to_le_bytes());
+            expression.push(56);
+            expression.extend(site.to_le_bytes());
+        }
+        strategy.result_trace_bound = expression_metadata(expression).unwrap().1;
+        let mut runtime = Runtime::new(1);
+        runtime.install(module, false);
+        runtime.activate().unwrap();
+        for rhs in [3, 2, 1] {
+            runtime.set_input("rhs", Value::Int(rhs)).unwrap();
+            let trace = &runtime.tick().unwrap().result_trace;
+            assert_eq!(trace.len(), 97);
+            assert!(trace.capacity() <= 97);
+            for (index, event) in trace.iter().enumerate() {
+                let site = index as u32 + 1;
+                assert_eq!(
+                    (event.site, event.choice, event.origin),
+                    (site, 3, site + 100)
+                );
+            }
+        }
+        let before = runtime.journal().back().unwrap().to_json();
+        runtime.set_input("rhs", Value::Int(0)).unwrap();
+        assert_eq!(
+            runtime.tick().unwrap_err().message(),
+            "integer-division-by-zero"
+        );
+        assert_eq!(runtime.journal().back().unwrap().to_json(), before);
+        runtime.set_input("rhs", Value::Int(1)).unwrap();
+        assert_eq!(runtime.tick().unwrap().result_trace.len(), 97);
     }
 }

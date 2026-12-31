@@ -122,6 +122,7 @@ impl TrueForRuntime {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn stage(
         &mut self,
         signals: &[TrueForDescriptor],

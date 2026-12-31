@@ -11,6 +11,7 @@ use crate::schedule_clock::{ClockDisposition, ClockSnapshot, ClockTrust, Schedul
 use crate::work_calendar::{self, DayQuery, DaySelector};
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct Engine {
@@ -36,7 +37,9 @@ pub struct Engine {
     consumed_days: Option<BTreeMap<u64, u64>>,
     range_clock_revision: Option<String>,
     range_calendar_revision: Option<String>,
-    civil_evidence: Option<ScheduleEvidence>,
+    // Only civil Range uses the previous occurrence rows. Staging may clone
+    // an engine more than once; share this immutable batch until it changes.
+    civil_rows: Option<Arc<[crate::context_vm::Occurrence]>>,
     civil_closed: Option<CivilClosed>,
     weekday_mask: Option<u8>,
     date_history: BTreeMap<(String, u64, String, String, String), ScheduledLocalDateFact>,
@@ -1144,7 +1147,7 @@ impl Engine {
             range_clock_revision: None,
             consumed_days: None,
             range_calendar_revision: None,
-            civil_evidence: None,
+            civil_rows: None,
             civil_closed: None,
             weekday_mask: match &desc.definition {
                 ScheduleDefinition::SolarContext { weekday_mask, .. }
@@ -2010,6 +2013,7 @@ impl Engine {
         Ok((staged, out))
     }
 
+    #[inline(never)]
     fn civil_range(
         &self,
         site: u32,
@@ -2084,11 +2088,18 @@ impl Engine {
                 });
             }
         }
+        drop(seen);
         // No tzdb lives in the core. We can reject contradictions of facts already
         // observed in overlapping coverage, but cannot invent missing IANA rows.
-        if let Some(previous) = &self.civil_evidence {
-            for old in &previous.rows {
-                let current = facts.rows.iter().find(|row| key(row) == key(old));
+        let previous = self.civil_rows.as_deref().unwrap_or_default();
+        let rows_changed = previous != facts.rows;
+        if rows_changed {
+            for old in previous {
+                let current = facts.rows.iter().find(|row| {
+                    row.source_day == old.source_day
+                        && row.slot_key == old.slot_key
+                        && row.fold == old.fold
+                });
                 if current.is_some_and(|row| {
                     row.instant_ms != old.instant_ms || row.minute_of_day != old.minute_of_day
                 }) || old.instant_ms.is_some_and(|instant| {
@@ -2117,7 +2128,13 @@ impl Engine {
                 plans.push(active.clone());
             }
         }
-        plans.sort_by_key(|fact| (fact.planned_wall_ms, fact.occurrence_key.clone()));
+        // Keys are unique, including any retained active plan. The key breaks
+        // ties between equal instants without a stable sort's scratch buffer.
+        plans.sort_unstable_by(|a, b| {
+            a.planned_wall_ms
+                .cmp(&b.planned_wall_ms)
+                .then_with(|| a.occurrence_key.cmp(&b.occurrence_key))
+        });
         // Project only this bounded batch. Preserve the active timer and run
         // normal validation even for facts already covered by the checkpoint.
         let mut projected = self.clone();
@@ -2146,18 +2163,18 @@ impl Engine {
                 .iter()
                 .find(|row| key(row) == observation.occurrence_id)
                 .or_else(|| {
-                    self.civil_evidence.as_ref().and_then(|old| {
-                        old.rows
-                            .iter()
-                            .find(|row| key(row) == observation.occurrence_id)
-                    })
+                    previous
+                        .iter()
+                        .find(|row| key(row) == observation.occurrence_id)
                 });
             observation.provider_revision =
                 row.map_or(String::new(), |row| row.provider_revision.clone());
             observation.context_revision =
                 row.map_or(String::new(), |row| row.context_revision.clone());
         }
-        staged.civil_evidence = Some(facts.clone());
+        if rows_changed {
+            staged.civil_rows = (!facts.rows.is_empty()).then(|| Arc::from(facts.rows.as_slice()));
+        }
         Ok((staged, decision))
     }
 
@@ -2214,6 +2231,7 @@ impl Engine {
         self.stage_solar_with_dates(desc, clock, evidence, when, settings_fault, &[])
     }
 
+    #[inline(never)]
     pub fn stage_solar_with_dates(
         &self,
         desc: &ScheduleDescriptor,
@@ -2572,7 +2590,7 @@ impl Engine {
                 if let Some(duration) = range_duration_ms {
                     crate::context_vm::validate_utc_range_allow_empty(&starts, *duration)?;
                 }
-                updated.sort_by_key(|(key, _)| *key);
+                updated.sort_unstable_by_key(|(key, _)| *key);
                 self.slots = updated;
                 self.added_at_wall.retain(|key, _| keys.contains(key));
                 if let Some(days) = &mut self.consumed_days {
@@ -3001,6 +3019,7 @@ impl Engine {
         Ok(())
     }
 
+    #[inline(never)]
     fn periodic(
         &mut self,
         site: u32,
@@ -3224,6 +3243,7 @@ impl Engine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     fn tide(
         &mut self,
         site: u32,

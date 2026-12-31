@@ -28,7 +28,8 @@ fn blob(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
 }
 fn bindings(bindings: &[ProviderBinding]) -> Result<Vec<u8>> {
     let mut sorted: Vec<_> = bindings.iter().collect();
-    sorted.sort_by(|a, b| a.provider.cmp(&b.provider));
+    // Activation guarantees unique provider names.
+    sorted.sort_unstable_by(|a, b| a.provider.cmp(&b.provider));
     let mut out = Vec::new();
     append(&mut out, &(sorted.len() as u16).to_le_bytes())?;
     for binding in sorted {
@@ -268,12 +269,12 @@ impl ContextRuntime {
             append(&mut out, b"OPSEQ\x01")?;
         } else {
             append(&mut out, &(self.event_ids.len() as u16).to_le_bytes())?;
-            for event in &self.event_ids {
+            for event in self.event_ids.iter() {
                 text(&mut out, event)?;
             }
         }
         append(&mut out, &(self.configs.len() as u16).to_le_bytes())?;
-        for config in &self.configs {
+        for config in self.configs.iter() {
             append(&mut out, &config.descriptor.id.to_le_bytes())?;
             append(&mut out, &config.next_key.to_le_bytes())?;
             append(&mut out, &config.emission_revision.to_le_bytes())?;
@@ -294,12 +295,20 @@ impl ContextRuntime {
             }
         }
         append(&mut out, &(descriptors.len() as u16).to_le_bytes())?;
-        for (descriptor, engine) in descriptors.iter().zip(&self.engines) {
+        let mut engines = self.engines.iter();
+        for descriptor in descriptors {
             append(&mut out, &descriptor.site().to_le_bytes())?;
-            match engine {
-                Some(engine) => blob(&mut out, &engine.snapshot()?)?,
-                None => blob(&mut out, &[])?,
+            if matches!(descriptor, PulseDescriptor::Context(_)) {
+                let engine = engines
+                    .next()
+                    .ok_or_else(|| invalid("context engine binding mismatch"))?;
+                blob(&mut out, &engine.snapshot()?)?;
+            } else {
+                blob(&mut out, &[])?;
             }
+        }
+        if engines.next().is_some() {
+            return Err(invalid("context engine binding mismatch"));
         }
         let checksum = crc32(&out);
         out.extend_from_slice(&checksum.to_le_bytes());
@@ -336,7 +345,7 @@ impl ContextRuntime {
         if read_blob(&mut reader)? != bindings(&self.bindings)? {
             return Err(invalid("context checkpoint provider identity mismatch"));
         }
-        let mut restored = self.clone();
+        let mut restored = self.stage_without_engines(schedules(descriptors).count());
         if self.sequential_operator && self.restored_once {
             return Err(invalid("sequential checkpoint already restored"));
         }
@@ -345,7 +354,7 @@ impl ContextRuntime {
         if count > self.capacity.min(MAX_CALENDAR_REVISIONS) {
             return Err(invalid("checkpoint calendar revision capacity"));
         }
-        restored.calendar_revisions.clear();
+        restored.calendar_revisions = Arc::default();
         let mut previous = None;
         let mut remaining_cells = MAX_CALENDAR_CELLS;
         for _ in 0..count {
@@ -369,7 +378,7 @@ impl ContextRuntime {
         if restored.settings_revision > MAX_EXACT {
             return Err(invalid("context checkpoint settings bound"));
         }
-        restored.event_ids.clear();
+        restored.event_ids = Arc::default();
         if version == 5 {
             if reader.take(6)? != b"OPSEQ\x01" {
                 return Err(invalid("invalid sequential checkpoint"));
@@ -379,25 +388,26 @@ impl ContextRuntime {
             if count > self.capacity || restored.settings_revision != count as u64 {
                 return Err(invalid("checkpoint config revision/count mismatch"));
             }
+            let ids = Arc::make_mut(&mut restored.event_ids);
             for _ in 0..count {
                 let event = reader.string()?;
-                if !bounded(&event) || !restored.event_ids.insert(event) {
+                if !bounded(&event) || !ids.insert(event) {
                     return Err(invalid("invalid checkpoint event identity"));
                 }
             }
             if self.sequential_operator {
-                if !(0..count).all(|n| restored.event_ids.contains(&format!("operator-{n}"))) {
+                if !(0..count).all(|n| ids.contains(&format!("operator-{n}"))) {
                     return Err(invalid(
                         "checkpoint is not a complete sequential operator history",
                     ));
                 }
-                restored.event_ids.clear();
+                ids.clear();
             }
         }
         if usize::from(reader.u16()?) != restored.configs.len() {
             return Err(invalid("checkpoint config revision/count mismatch"));
         }
-        for config in &mut restored.configs {
+        for config in Arc::make_mut(&mut restored.configs) {
             if reader.u32()? != config.descriptor.id {
                 return Err(invalid("checkpoint config identity mismatch"));
             }
@@ -480,7 +490,7 @@ impl ContextRuntime {
             return Err(invalid("checkpoint latest settings revision absent"));
         }
         let mut revision_positions = std::collections::BTreeMap::new();
-        for config in &restored.configs {
+        for config in restored.configs.iter() {
             if config.emission_revision == 0 {
                 continue;
             }
@@ -494,12 +504,12 @@ impl ContextRuntime {
         if usize::from(reader.u16()?) != descriptors.len() {
             return Err(invalid("checkpoint descriptor count mismatch"));
         }
-        for (index, descriptor) in descriptors.iter().enumerate() {
+        for descriptor in descriptors {
             if reader.u32()? != descriptor.site() {
                 return Err(invalid("checkpoint site mismatch"));
             }
             let bytes = read_blob(&mut reader)?;
-            restored.engines[index] = match descriptor {
+            match descriptor {
                 PulseDescriptor::Context(d) => {
                     let mut engine = crate::context_schedule::Engine::restore_context(
                         d,
@@ -511,19 +521,16 @@ impl ContextRuntime {
                     if self.sequential_operator && version == 4 {
                         engine.enable_sequential_range();
                     }
-                    Some(engine)
+                    restored.engines.push(engine);
                 }
-                _ if bytes.is_empty() => None,
+                _ if bytes.is_empty() => {}
                 _ => return Err(invalid("unexpected checkpoint engine state")),
-            };
+            }
         }
         if reader.at != payload.len() {
             return Err(invalid("trailing context checkpoint bytes"));
         }
-        for (descriptor, engine) in descriptors.iter().zip(&restored.engines) {
-            let (PulseDescriptor::Context(d), Some(engine)) = (descriptor, engine) else {
-                continue;
-            };
+        for (d, engine) in schedules(descriptors).zip(&restored.engines) {
             let (id, semantic_type) = match &d.definition {
                 ScheduleDefinition::Periodic { every, .. } => (every.id, "Duration".to_owned()),
                 ScheduleDefinition::UtcRange {
@@ -593,7 +600,7 @@ impl ContextRuntime {
     ) -> Result<String> {
         let mut out = format!("{{\"programFingerprint\":\"{fingerprint:016x}\",\"settingsRevision\":{},\"settings\":[", self.settings_revision);
         let mut first = true;
-        for config in &self.configs {
+        for config in self.configs.iter() {
             if !first {
                 out.push(',');
             }

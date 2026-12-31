@@ -120,6 +120,7 @@ impl ObjectiveDescriptor {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn stage(
         &self,
         controller: &Pid,

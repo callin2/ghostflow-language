@@ -297,7 +297,7 @@ impl ConfigStream {
                 let mut next = self.next_key;
                 let mut keys = BTreeSet::new();
                 let mut minutes = BTreeSet::new();
-                let mut normalized = Vec::new();
+                let mut normalized = Vec::with_capacity(slots.len());
                 for &(key, minute) in slots {
                     if minute >= 1440
                         || u64::from(minute) * 60_000 % d.grid_ms != 0
@@ -324,7 +324,7 @@ impl ConfigStream {
                     }
                     normalized.push((key, minute));
                 }
-                normalized.sort_by_key(|(key, _)| *key);
+                normalized.sort_unstable_by_key(|(key, _)| *key);
                 Some((ConfigValue::Slots(normalized), next))
             }
             _ => None,
