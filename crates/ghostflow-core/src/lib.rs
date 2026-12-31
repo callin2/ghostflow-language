@@ -119,11 +119,12 @@ impl Value {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error {
-    message: String,
+    message: Box<str>,
 }
 
 impl Error {
-    fn new(message: impl Into<String>) -> Self {
+    #[cold]
+    fn new(message: impl Into<Box<str>>) -> Self {
         Self {
             message: message.into(),
         }
@@ -1355,15 +1356,27 @@ impl TickRecord {
     }
 }
 
+#[derive(Default)]
+struct TickScratch {
+    // Tentative next state followed by intent values, never exposed as committed.
+    values: Vec<Value>,
+    // The extra in-flight frame already accounted for by the temporal budget.
+    results: Vec<ResultTraceEvent>,
+}
+
 pub struct Runtime {
     instruction_witnesses_enabled: bool,
     module: Option<Module>,
     scan_driver_authorized: bool,
     capabilities: Vec<Capability>,
     active_strategy: Option<usize>,
-    inputs: Vec<Option<Value>>,
+    inputs: Vec<Value>,
+    supplied: [u32; MAX_INPUTS.div_ceil(32)],
     state: Vec<Value>,
-    safe_intents: NamedValues,
+    scratch: TickScratch,
+    // The last committed record owns the outputs. Installation and hot swap
+    // can keep history for replay while invalidating the live intents.
+    intents_live: bool,
     journal: VecDeque<TickRecord>,
     journal_capacity: usize,
     next_tick: u64,
@@ -1386,8 +1399,10 @@ impl Runtime {
             capabilities: vec![],
             active_strategy: None,
             inputs: vec![],
+            supplied: [0; MAX_INPUTS.div_ceil(32)],
             state: vec![],
-            safe_intents: BTreeMap::new(),
+            scratch: TickScratch::default(),
+            intents_live: false,
             journal: VecDeque::new(),
             journal_capacity: journal_capacity.clamp(1, 4096),
             next_tick: 1,
@@ -1447,8 +1462,10 @@ impl Runtime {
                     .unwrap_or(f.default)
             })
             .collect();
-        self.inputs = vec![None; module.inputs.len()];
-        self.safe_intents.clear();
+        self.inputs = module.inputs.iter().map(|field| field.default).collect();
+        self.scratch = TickScratch::default();
+        self.clear_inputs();
+        self.intents_live = false;
         self.active_strategy = None;
         self.module = Some(module);
         self.last_time_ms = None;
@@ -1500,9 +1517,11 @@ impl Runtime {
                     .unwrap_or(f.default)
             })
             .collect();
-        self.inputs = vec![None; module.inputs.len()];
+        self.inputs = module.inputs.iter().map(|field| field.default).collect();
+        self.scratch = TickScratch::default();
+        self.clear_inputs();
         self.state = state;
-        self.safe_intents.clear();
+        self.intents_live = false;
         self.active_strategy = Some(selected);
         self.module = Some(module);
         Ok(())
@@ -1517,8 +1536,10 @@ impl Runtime {
         self.temporal = None;
         self.module = None;
         self.inputs.clear();
+        self.scratch = TickScratch::default();
+        self.clear_inputs();
         self.state.clear();
-        self.safe_intents.clear();
+        self.intents_live = false;
         self.active_strategy = None;
     }
     pub fn clear_capabilities(&mut self) {
@@ -2310,14 +2331,12 @@ impl Runtime {
             .iter()
             .position(|f| f.name == name)
             .ok_or_else(|| Error::new(format!("unknown input {name}")))?;
-        if matches!(m.format_version, CONTEXT_FORMATS!())
-            && (name.starts_with("__gf_natural_")
-                || name.starts_with("__gf_calendar_")
-                || matches!(m.format_version, 26 | 30) && name.starts_with("__gf_weekday_")
-                || name.starts_with("__gf_accounting_")
-                || (matches!(m.format_version, CONTEXT_FORMATS!())
-                    && name.starts_with("__gf_config_")))
-        {
+        self.assign_input_at(i, value)
+    }
+
+    fn assign_input_at(&mut self, i: usize, value: Value) -> Result<()> {
+        let m = self.module.as_ref().expect("resolved input");
+        if provider_input(m.format_version, &m.inputs[i].name) {
             return Err(Error::new(
                 "Rust provider projections are not caller inputs",
             ));
@@ -2328,7 +2347,8 @@ impl Runtime {
         if matches!(value,Value::Number(v) if !v.is_finite()) {
             return Err(Error::new("non-finite input"));
         }
-        self.inputs[i] = Some(value);
+        self.inputs[i] = value;
+        self.supplied[i / 32] |= 1 << (i % 32);
         Ok(())
     }
     pub fn tick(&mut self) -> Result<&TickRecord> {
@@ -2411,25 +2431,17 @@ impl Runtime {
             .active_strategy
             .ok_or_else(|| Error::new("runtime is not active"))?;
         let strategy = &m.strategies[si];
-        let mut iv: Vec<Value> = self
-            .inputs
-            .iter()
-            .enumerate()
-            .map(|(i, v)| {
-                if matches!(m.format_version, CONTEXT_FORMATS!())
-                    && (m.inputs[i].name.starts_with("__gf_natural_")
-                        || m.inputs[i].name.starts_with("__gf_calendar_")
-                        || matches!(m.format_version, 26 | 30)
-                            && m.inputs[i].name.starts_with("__gf_weekday_")
-                        || m.inputs[i].name.starts_with("__gf_accounting_")
-                        || (matches!(m.format_version, CONTEXT_FORMATS!())
-                            && m.inputs[i].name.starts_with("__gf_config_")))
-                {
-                    return Ok(m.inputs[i].default);
+        // Reuse the latched values as the evaluation slice. Only the presence
+        // bits authorize caller values; provider slots start fresh on retries.
+        let iv = self.inputs.as_mut_slice();
+        for (i, field) in m.inputs.iter().enumerate() {
+            if self.supplied[i / 32] & (1 << (i % 32)) == 0 {
+                if !provider_input(m.format_version, &field.name) {
+                    return Err(Error::new(format!("missing input {}", field.name)));
                 }
-                v.ok_or_else(|| Error::new(format!("missing input {}", m.inputs[i].name)))
-            })
-            .collect::<Result<_>>()?;
+                iv[i] = field.default;
+            }
+        }
         let clock = m
             .inputs
             .iter()
@@ -2455,12 +2467,20 @@ impl Runtime {
             .next_tick
             .checked_add(1)
             .ok_or_else(|| Error::new("tick counter exhausted"))?;
-        let mut next = self.state.clone();
+        self.scratch.values.resize(
+            self.state.len() + strategy.intents.len(),
+            Value::Bool(false),
+        );
+        let (next, outputs) = self.scratch.values.split_at_mut(self.state.len());
+        next.copy_from_slice(&self.state);
         let mut result_trace = ResultTraceBuffer {
-            events: Vec::new(),
+            events: std::mem::take(&mut self.scratch.results),
             bound: strategy.result_trace_bound,
         };
         if self.temporal.is_some() || self.true_for_runtime.is_some() {
+            if result_trace.events.capacity() > strategy.result_trace_bound {
+                result_trace.events = Vec::new();
+            }
             result_trace
                 .events
                 .try_reserve_exact(strategy.result_trace_bound)
@@ -2469,7 +2489,7 @@ impl Runtime {
                 return Err(Error::new("temporal-budget-exceeded"));
             }
         }
-        let context_stage = if let Some(runtime) = &self.context_runtime {
+        let mut context_stage = if let Some(runtime) = &self.context_runtime {
             let (snapshot, facts) = context.ok_or_else(|| Error::new("missing context frame"))?;
             let temporal = m
                 .temporal
@@ -2491,7 +2511,7 @@ impl Runtime {
                 &requirements.strategies[si].schedules,
                 snapshot,
                 facts,
-                &mut iv,
+                iv,
                 &self.state,
                 &mut result_trace,
                 m.fingerprint,
@@ -2504,12 +2524,12 @@ impl Runtime {
             (Some(descriptor), Some(runtime)) => Some(descriptor.stage(
                 runtime,
                 clock.ok_or_else(|| Error::new("objective requires monotonic clock"))? as u64,
-                &iv,
+                iv,
             )?),
             (None, None) => None,
             _ => return Err(Error::new("objective runtime binding mismatch")),
         };
-        let solar_stage = if let Some(runtime) = &self.solar_runtime {
+        let mut solar_stage = if let Some(runtime) = &self.solar_runtime {
             let (snapshot, facts) = solar.expect("checked solar inputs");
             let temporal = m.temporal.as_ref().expect("solar clock binding");
             if temporal_runtime::exact(iv[usize::from(temporal.now_input)])?
@@ -2524,7 +2544,7 @@ impl Runtime {
                 &m.schedules.as_ref().expect("solar descriptors").strategies[si].schedules,
                 snapshot,
                 facts,
-                &iv,
+                iv,
                 &self.state,
                 &mut result_trace,
             )?)
@@ -2543,7 +2563,7 @@ impl Runtime {
             let window_trace = if let Some(temporal) = &mut self.temporal {
                 temporal.stage(
                     m.temporal.as_ref().expect("activated temporal module"),
-                    &iv,
+                    iv,
                     &self.state,
                     &mut result_trace,
                 )?
@@ -2562,7 +2582,7 @@ impl Runtime {
                         epoch: temporal_runtime::exact(iv[usize::from(temporal.time_epoch_input)])?,
                         now_ms: temporal_runtime::exact(iv[usize::from(temporal.now_input)])?,
                     },
-                    &iv,
+                    iv,
                 )?
             } else {
                 Vec::new()
@@ -2578,7 +2598,7 @@ impl Runtime {
             for t in &strategy.transitions {
                 next[t.state_index] = eval_expression_with_preludes(
                     &t.expression,
-                    &iv,
+                    iv,
                     &self.state,
                     None,
                     &mut result_trace,
@@ -2587,8 +2607,7 @@ impl Runtime {
                     schedule_projections,
                 )?;
             }
-            let mut requested = BTreeMap::new();
-            for intent in &strategy.intents {
+            for (intent, output) in strategy.intents.iter().zip(outputs.iter_mut()) {
                 let mut steps = Vec::new();
                 if instruction_witnesses.is_some() {
                     steps
@@ -2597,9 +2616,9 @@ impl Runtime {
                 }
                 let value = eval_expression_with_witnesses(
                     &intent.expression,
-                    &iv,
+                    iv,
                     &self.state,
-                    Some(&next),
+                    Some(next),
                     &mut result_trace,
                     projections,
                     true_for_projections,
@@ -2607,7 +2626,7 @@ impl Runtime {
                     instruction_witnesses.as_ref().map(|_| &mut steps),
                 )?;
                 debug_assert_eq!(value.value_type(), intent.value_type);
-                requested.insert(intent.name.clone(), value);
+                *output = value;
                 if let Some(witnesses) = &mut instruction_witnesses {
                     witnesses.push(IntentWitness {
                         name: intent.name.clone(),
@@ -2615,9 +2634,9 @@ impl Runtime {
                     });
                 }
             }
-            Ok((requested, window_trace, true_for_trace))
+            Ok((window_trace, true_for_trace))
         })();
-        let (mut requested, window_trace, true_for_trace) = match evaluated {
+        let (window_trace, true_for_trace) = match evaluated {
             Ok(values) => values,
             Err(error) => {
                 if let Some(temporal) = &mut self.temporal {
@@ -2629,18 +2648,39 @@ impl Runtime {
                 return Err(error);
             }
         };
+        // Resource admission and continuous projection can still fail. Keep
+        // the previous record intact for those paths. For ordinary scans only
+        // infallible safety projection and commit remain, so reuse both maps.
+        let mut recycle = if self.resource_guard.is_none()
+            && m.continuous_resource.is_none()
+            && self.journal.len() == self.journal_capacity
+        {
+            self.journal.front_mut()
+        } else {
+            None
+        };
+        let (requested, safe) = if let Some(old) = recycle.as_deref_mut() {
+            (
+                std::mem::take(&mut old.requested_intents),
+                std::mem::take(&mut old.safe_intents),
+            )
+        } else {
+            Default::default()
+        };
+        let intents = |map| update_snapshot(map, &strategy.intents, outputs, |i| &i.name);
+        let mut requested = intents(requested);
+        let mut safe = intents(safe);
         if let (Some(descriptor), Some(stage)) = (&m.objective, &objective_stage) {
-            requested.insert(
-                descriptor.output.clone(),
-                Value::Number(stage.result.requested_percent),
-            );
+            let value = Value::Number(stage.result.requested_percent);
+            requested.insert(descriptor.output.clone(), value);
+            safe.insert(descriptor.output.clone(), value);
         }
-        let (mut safe, faults, safety_trace) = apply_safety(requested.clone(), &m.constraints);
+        let (mut safe, faults, safety_trace) = project_safety(safe, &m.constraints, recycle);
         let mut resource_trace = vec![];
         let resource_stage = if let Some(guard) = &self.resource_guard {
             let (stage, projected, trace) =
-                guard.stage(&named(&m.inputs, &iv), &requested, &safe)?;
-            if apply_safety(projected.clone(), &m.constraints).0 != projected {
+                guard.stage(&named(&m.inputs, iv), &requested, &safe)?;
+            if violates_safety(&projected, &m.constraints) {
                 return Err(Error::new(
                     "resource projection conflicts with local constraints",
                 ));
@@ -2659,24 +2699,43 @@ impl Runtime {
         }
         let continuous_resource_trace = if let Some(plan) = &m.continuous_resource {
             let (continuous_requested, continuous_safe, decisions) =
-                plan.stage(&iv, &self.state, self.next_tick, &mut result_trace)?;
+                plan.stage(iv, &self.state, self.next_tick, &mut result_trace)?;
             requested = continuous_requested;
             safe = continuous_safe;
             decisions
         } else {
             vec![]
         };
+        // All fallible evaluation is complete. Only now may we recycle the
+        // oldest record. A one-record device journal never needs a second slot.
+        let (mut name, inputs, before, after) = if self.journal.len() == self.journal_capacity {
+            let old = self.journal.pop_front().expect("full nonempty journal");
+            // A retained journal may include a different strategy or module.
+            // Keep only this strategy's buffer, including normal Vec growth
+            // for non-temporal programs with dynamically sized traces.
+            if old.module_fingerprint == m.fingerprint && old.strategy == strategy.name {
+                self.scratch.results = old.result_trace;
+                self.scratch.results.clear();
+            }
+            (old.strategy, old.inputs, old.state_before, old.state_after)
+        } else {
+            if self.journal_capacity == 1 {
+                self.journal.reserve_exact(1);
+            }
+            Default::default()
+        };
+        name.clone_from(&strategy.name);
         let rec = TickRecord {
             continuous_resource_trace,
             resource_trace,
             module_fingerprint: m.fingerprint,
             tick: self.next_tick,
-            strategy: strategy.name.clone(),
-            inputs: named(&m.inputs, &iv),
-            state_before: named(&m.states, &self.state),
-            state_after: named(&m.states, &next),
+            strategy: name,
+            inputs: update_snapshot(inputs, &m.inputs, iv, |f| &f.name),
+            state_before: update_snapshot(before, &m.states, &self.state, |f| &f.name),
+            state_after: update_snapshot(after, &m.states, next, |f| &f.name),
             requested_intents: requested,
-            safe_intents: safe.clone(),
+            safe_intents: safe,
             faults,
             safety_trace,
             result_trace: result_trace.events,
@@ -2684,11 +2743,11 @@ impl Runtime {
             window_trace,
             true_for_trace,
             schedule_trace: solar_stage
-                .as_ref()
-                .map_or_else(Vec::new, |stage| stage.trace.clone()),
+                .as_mut()
+                .map_or_else(Vec::new, |stage| std::mem::take(&mut stage.trace)),
             context_trace: context_stage
-                .as_ref()
-                .map_or_else(Vec::new, |stage| stage.trace.clone()),
+                .as_mut()
+                .map_or_else(Vec::new, |stage| std::mem::take(&mut stage.trace)),
         };
         if let Some(temporal) = &mut self.temporal {
             temporal.commit(
@@ -2719,13 +2778,10 @@ impl Runtime {
             self.resource_guard = Some(stage);
         }
         self.last_time_ms = clock.or(self.last_time_ms);
-        self.state = next;
-        self.safe_intents = safe;
-        self.inputs.fill(None);
+        self.state.copy_from_slice(next);
+        self.intents_live = true;
+        self.clear_inputs();
         self.journal.push_back(rec);
-        while self.journal.len() > self.journal_capacity {
-            self.journal.pop_front();
-        }
         Ok(self.journal.back().expect("inserted"))
     }
 
@@ -2753,7 +2809,7 @@ impl Runtime {
         self.tick()
     }
     pub fn clear_inputs(&mut self) {
-        self.inputs.fill(None);
+        self.supplied.fill(0);
     }
     pub fn state(&self, name: &str) -> Option<Value> {
         let m = self.module.as_ref()?;
@@ -2763,7 +2819,10 @@ impl Runtime {
             .map(|i| self.state[i])
     }
     pub fn intent(&self, name: &str) -> Option<Value> {
-        self.safe_intents.get(name).copied()
+        if !self.intents_live {
+            return None;
+        }
+        self.journal.back()?.safe_intents.get(name).copied()
     }
     pub fn journal(&self) -> &VecDeque<TickRecord> {
         &self.journal
@@ -2793,7 +2852,6 @@ impl Runtime {
             .journal
             .iter()
             .find(|r| r.tick == tick)
-            .cloned()
             .ok_or_else(|| Error::new("tick not retained"))?;
         if r.module_fingerprint != m.fingerprint {
             return Err(Error::new("rewind requires the recorded module version"));
@@ -2813,16 +2871,16 @@ impl Runtime {
             temporal.restore_tick(tick)?;
         }
         self.state = restored_state;
-        self.safe_intents = r.safe_intents;
-        while self.journal.back().is_some_and(|x| x.tick > tick) {
-            self.journal.pop_back();
-        }
-        self.next_tick = tick + 1;
         self.last_time_ms = match r.inputs.get("__gf_now_ms") {
             Some(Value::Number(value)) => Some(*value),
             _ => None,
         };
-        self.inputs.fill(None);
+        while self.journal.back().is_some_and(|x| x.tick > tick) {
+            self.journal.pop_back();
+        }
+        self.intents_live = true;
+        self.next_tick = tick + 1;
+        self.clear_inputs();
         Ok(())
     }
     /// Compare retained inputs from the earliest retained checkpoint under a
@@ -3088,6 +3146,42 @@ impl Runtime {
     }
 }
 
+fn provider_input(format_version: u16, name: &str) -> bool {
+    matches!(format_version, CONTEXT_FORMATS!())
+        && (name.starts_with("__gf_natural_")
+            || name.starts_with("__gf_calendar_")
+            || matches!(format_version, 26 | 30) && name.starts_with("__gf_weekday_")
+            || name.starts_with("__gf_accounting_")
+            || name.starts_with("__gf_config_"))
+}
+
+fn update_snapshot<T>(
+    mut snapshot: NamedValues,
+    fields: &[T],
+    values: &[Value],
+    name: fn(&T) -> &String,
+) -> NamedValues {
+    // Retained history can span a hot swap, even with the same field count.
+    debug_assert_eq!(fields.len(), values.len());
+    if snapshot.len() == fields.len() {
+        for (field, value) in fields.iter().zip(values) {
+            let Some(slot) = snapshot.get_mut(name(field)) else {
+                snapshot.clear();
+                break;
+            };
+            *slot = *value;
+        }
+    } else {
+        snapshot.clear();
+    }
+    if snapshot.is_empty() {
+        for (field, value) in fields.iter().zip(values) {
+            snapshot.insert(name(field).clone(), *value);
+        }
+    }
+    snapshot
+}
+
 fn named(fields: &[Field], values: &[Value]) -> NamedValues {
     fields
         .iter()
@@ -3126,20 +3220,22 @@ fn select_strategy_bound(m: &Module, caps: &[Capability]) -> Result<usize> {
         .map(|x| x.0)
         .ok_or_else(|| Error::new("no device strategy matches capabilities"))
 }
-fn trace_names(constraint: &Constraint) -> Vec<String> {
-    constraint
-        .names
-        .iter()
-        .take(SAFETY_TRACE_MAX_NAMES)
-        .cloned()
-        .collect()
+fn trace_names(constraint: &Constraint) -> &[String] {
+    &constraint.names[..constraint.names.len().min(SAFETY_TRACE_MAX_NAMES)]
 }
 
-fn trace_values(values: &NamedValues, names: &[String]) -> NamedValues {
-    names
-        .iter()
-        .filter_map(|name| values.get(name).map(|value| (name.clone(), *value)))
-        .collect()
+fn trace_values(snapshot: &mut NamedValues, values: &NamedValues, names: &[String]) {
+    // Reused records have the same names. The loader requires each member
+    // to be a Boolean intent of every strategy.
+    for name in names {
+        if let Some(value) = values.get(name) {
+            if let Some(slot) = snapshot.get_mut(name) {
+                *slot = *value;
+            } else {
+                snapshot.insert(name.clone(), *value);
+            }
+        }
+    }
 }
 
 fn constraint_kind(constraint: &Constraint) -> &'static str {
@@ -3150,101 +3246,182 @@ fn constraint_kind(constraint: &Constraint) -> &'static str {
     }
 }
 
-fn constraint_blocked(values: &NamedValues, constraint: &Constraint) -> Vec<String> {
+// The currently true members of this slice must be switched off together.
+// Borrow the rule; do not clone names or mutate the snapshot during a round.
+fn blocking_group<'a>(values: &NamedValues, constraint: &'a Constraint) -> &'a [String] {
     let on = |name: &String| matches!(values.get(name), Some(Value::Bool(true)));
     if constraint.kind == 1 || constraint.kind == 3 {
         if on(&constraint.names[0]) && !constraint.names[1..].iter().any(on) {
-            return vec![constraint.names[0].clone()];
+            return &constraint.names[..1];
         }
-    } else if constraint.names.iter().filter(|name| on(name)).count() > 1 {
-        return constraint
-            .names
-            .iter()
-            .filter(|name| on(name))
-            .cloned()
-            .collect();
+    } else if constraint
+        .names
+        .iter()
+        .filter(|name| on(name))
+        .nth(1)
+        .is_some()
+    {
+        return &constraint.names;
     }
-    vec![]
+    &[]
 }
 
+// Each violation forces at least one true output off. The first round alone
+// therefore tells us whether a resource projection is already stable.
+fn violates_safety(values: &NamedValues, constraints: &[Constraint]) -> bool {
+    constraints
+        .iter()
+        .any(|c| !blocking_group(values, c).is_empty())
+}
+
+impl SafetyTraceConstraint {
+    fn record_violation(&mut self, round: usize, values: &NamedValues, group: &[String]) {
+        let violation = self
+            .first_violation
+            .get_or_insert_with(|| SafetyTraceViolation {
+                round,
+                values: NamedValues::new(),
+                blocked: Vec::new(),
+            });
+        violation.round = round;
+        trace_values(&mut violation.values, values, &self.names);
+        let mut n = 0;
+        for name in group.iter().take(SAFETY_TRACE_MAX_NAMES) {
+            if matches!(values.get(name), Some(Value::Bool(true))) {
+                if let Some(slot) = violation.blocked.get_mut(n) {
+                    slot.clone_from(name);
+                } else {
+                    violation.blocked.push(name.clone());
+                }
+                n += 1;
+            }
+        }
+        violation.blocked.truncate(n);
+    }
+}
+
+fn format_fault(message: &mut String, c: &Constraint) {
+    message.clear();
+    let (names, separator) = if c.kind == 1 || c.kind == 3 {
+        message.push_str("requires:");
+        message.push_str(&c.names[0]);
+        message.push(':');
+        (&c.names[1..], '|')
+    } else {
+        message.push_str("mutex:");
+        (&c.names[..], ',')
+    };
+    for (i, name) in names.iter().enumerate() {
+        if i != 0 {
+            message.push(separator);
+        }
+        message.push_str(name);
+    }
+}
+
+#[cfg(test)]
 fn apply_safety(
-    mut values: NamedValues,
+    values: NamedValues,
     constraints: &[Constraint],
 ) -> (NamedValues, Vec<String>, SafetyTrace) {
-    let mut faults = BTreeSet::new();
-    let mut trace = SafetyTrace {
-        constraints: constraints
+    project_safety(values, constraints, None)
+}
+
+fn project_safety(
+    mut values: NamedValues,
+    constraints: &[Constraint],
+    recycle: Option<&mut TickRecord>,
+) -> (NamedValues, Vec<String>, SafetyTrace) {
+    let (mut faults, mut records) = recycle
+        .map(|old| {
+            (
+                std::mem::take(&mut old.faults),
+                std::mem::take(&mut old.safety_trace.constraints),
+            )
+        })
+        .unwrap_or_default();
+    let mut fault_count = 0;
+    let traced = &constraints[..constraints.len().min(SAFETY_TRACE_MAX_CONSTRAINTS)];
+    if records.len() != traced.len()
+        || records.iter().zip(traced).any(|(record, rule)| {
+            record.kind != constraint_kind(rule) || record.names != trace_names(rule)
+        })
+    {
+        records = traced
             .iter()
-            .take(SAFETY_TRACE_MAX_CONSTRAINTS)
             .enumerate()
-            .map(|(index, constraint)| {
-                let names = trace_names(constraint);
-                SafetyTraceConstraint {
-                    index,
-                    kind: constraint_kind(constraint),
-                    names: names.clone(),
-                    first_violation: None,
-                    final_evaluation: SafetyTraceFinal {
-                        round: 0,
-                        values: trace_values(&values, &names),
-                        satisfied: false,
-                    },
-                }
+            .map(|(index, constraint)| SafetyTraceConstraint {
+                index,
+                kind: constraint_kind(constraint),
+                names: trace_names(constraint).to_vec(),
+                first_violation: None,
+                final_evaluation: SafetyTraceFinal {
+                    round: 0,
+                    values: NamedValues::new(),
+                    satisfied: false,
+                },
             })
-            .collect(),
-    };
+            .collect();
+    }
     // Every round reads one candidate snapshot. Only true -> false is possible.
+    // Keep the common single blocking group inline. Simultaneous violations
+    // still see exactly the same values, independent of constraint order.
+    let mut additional = Vec::new();
     for round in 0..=values.len() {
-        let mut blocked = BTreeSet::new();
+        let mut first = None;
         for (index, c) in constraints.iter().enumerate() {
-            let rule_blocked = constraint_blocked(&values, c);
-            if let Some(record) = trace.constraints.get_mut(index) {
-                if !rule_blocked.is_empty() && record.first_violation.is_none() {
-                    record.first_violation = Some(SafetyTraceViolation {
-                        round,
-                        values: trace_values(&values, &record.names),
-                        blocked: rule_blocked
-                            .iter()
-                            .filter(|name| record.names.contains(name))
-                            .cloned()
-                            .collect(),
-                    });
+            let group = blocking_group(&values, c);
+            if group.is_empty() {
+                if round == 0 {
+                    if let Some(record) = records.get_mut(index) {
+                        record.first_violation = None;
+                    }
                 }
+                continue;
             }
-            if c.kind == 1 || c.kind == 3 {
-                if !rule_blocked.is_empty() {
-                    blocked.insert(c.names[0].clone());
-                    faults.insert(format!(
-                        "requires:{}:{}",
-                        c.names[0],
-                        c.names[1..].join("|")
-                    ));
-                }
-            } else if !rule_blocked.is_empty() {
-                blocked.extend(rule_blocked);
-                faults.insert(format!("mutex:{}", c.names.join(",")));
+            if first.is_none() {
+                first = Some(group);
+            } else {
+                additional.push(group);
             }
+            // A rule can block only once: this round turns its target (or
+            // every active mutex member) off for the remainder of the scan.
+            if let Some(record) = records.get_mut(index) {
+                record.record_violation(round, &values, group);
+            }
+            if fault_count == faults.len() {
+                faults.push(String::new());
+            }
+            format_fault(&mut faults[fault_count], c);
+            fault_count += 1;
         }
-        if blocked.is_empty() {
-            for (index, c) in constraints
-                .iter()
-                .enumerate()
-                .take(SAFETY_TRACE_MAX_CONSTRAINTS)
-            {
-                let record = &mut trace.constraints[index];
-                record.final_evaluation = SafetyTraceFinal {
-                    round,
-                    values: trace_values(&values, &record.names),
-                    satisfied: constraint_blocked(&values, c).is_empty(),
-                };
+        let Some(first) = first else {
+            for record in &mut records {
+                let final_state = &mut record.final_evaluation;
+                final_state.round = round;
+                trace_values(&mut final_state.values, &values, &record.names);
+                final_state.satisfied = true;
             }
             break;
-        }
-        for name in blocked {
-            values.insert(name, Value::Bool(false));
+        };
+        for group in std::iter::once(first).chain(additional.drain(..)) {
+            for name in group {
+                if let Some(Value::Bool(on)) = values.get_mut(name) {
+                    *on = false;
+                }
+            }
         }
     }
-    (values, faults.into_iter().collect(), trace)
+    faults.truncate(fault_count);
+    faults.sort_unstable();
+    faults.dedup();
+    (
+        values,
+        faults,
+        SafetyTrace {
+            constraints: records,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -3782,55 +3959,44 @@ fn eval_expression_with_witnesses(
     mut witnesses: Option<&mut Vec<InstructionWitness>>,
 ) -> Result<Value> {
     let mut r = Reader::new(code);
-    let mut s = [Value::Bool(false); MAX_STACK];
-    let mut n = 0;
+    let mut stack = ValueStack::new();
     while !r.finished() {
         let pc = r.at;
         let mut branch_end = None;
         match r.u8()? {
             1 => {
                 let b = r.u8()?;
-                value_push(&mut s, &mut n, Value::Bool(b != 0))?
+                stack.push(Value::Bool(b != 0))?
             }
             2 => {
                 let v = r.f64()?;
-                value_push(&mut s, &mut n, Value::Number(v))?
+                stack.push(Value::Number(v))?
             }
             3 => {
                 let i = r.u16()? as usize;
-                value_push(
-                    &mut s,
-                    &mut n,
-                    *inputs.get(i).ok_or_else(|| Error::new("input range"))?,
-                )?
+                stack.push(*inputs.get(i).ok_or_else(|| Error::new("input range"))?)?
             }
             4 => {
                 let i = r.u16()? as usize;
-                value_push(
-                    &mut s,
-                    &mut n,
-                    *state.get(i).ok_or_else(|| Error::new("state range"))?,
-                )?
+                stack.push(*state.get(i).ok_or_else(|| Error::new("state range"))?)?
             }
             5 => {
                 let i = r.u16()? as usize;
-                value_push(
-                    &mut s,
-                    &mut n,
+                stack.push(
                     *next
                         .and_then(|x| x.get(i))
                         .ok_or_else(|| Error::new("next range"))?,
                 )?
             }
             10 => {
-                let Value::Bool(a) = value_pop(&s, &mut n)? else {
+                let Value::Bool(a) = stack.pop()? else {
                     return Err(Error::new("not type"));
                 };
-                value_push(&mut s, &mut n, Value::Bool(!a))?
+                stack.push(Value::Bool(!a))?
             }
             op @ 13..=17 => {
-                let b = value_pop(&s, &mut n)?;
-                let a = value_pop(&s, &mut n)?;
+                let b = stack.pop()?;
+                let a = stack.pop()?;
                 let v = match (op, a, b) {
                     (13, x, y) => Value::Bool(x == y),
                     (14, Value::Number(x), Value::Number(y)) => Value::Bool(x < y),
@@ -3843,11 +4009,11 @@ fn eval_expression_with_witnesses(
                     (17, Value::Int(x), Value::Int(y)) => Value::Bool(x >= y),
                     _ => return Err(Error::new("binary types")),
                 };
-                value_push(&mut s, &mut n, v)?
+                stack.push(v)?
             }
             op @ 19..=22 => {
-                let right = value_pop(&s, &mut n)?;
-                let left = value_pop(&s, &mut n)?;
+                let right = stack.pop()?;
+                let left = stack.pop()?;
                 let (Value::Number(left), Value::Number(right)) = (left, right) else {
                     return Err(Error::new("arithmetic expects numbers"));
                 };
@@ -3864,24 +4030,24 @@ fn eval_expression_with_witnesses(
                 if !value.is_finite() {
                     return Err(Error::new("non-finite arithmetic result"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             23 => {
                 let value = r.i32()?;
-                value_push(&mut s, &mut n, Value::Int(value))?;
+                stack.push(Value::Int(value))?;
             }
             24 => {
-                let Value::Int(value) = value_pop(&s, &mut n)? else {
+                let Value::Int(value) = stack.pop()? else {
                     return Err(Error::new("integer negation expects Int"));
                 };
                 let value = value
                     .checked_neg()
                     .ok_or_else(|| Error::new("integer-overflow"))?;
-                value_push(&mut s, &mut n, Value::Int(value))?;
+                stack.push(Value::Int(value))?;
             }
             op @ 25..=29 => {
-                let right = value_pop(&s, &mut n)?;
-                let left = value_pop(&s, &mut n)?;
+                let right = stack.pop()?;
+                let left = stack.pop()?;
                 let (Value::Int(left), Value::Int(right)) = (left, right) else {
                     return Err(Error::new("integer arithmetic expects Int operands"));
                 };
@@ -3898,13 +4064,13 @@ fn eval_expression_with_witnesses(
                     _ => unreachable!(),
                 }
                 .ok_or_else(|| Error::new("integer-overflow"))?;
-                value_push(&mut s, &mut n, Value::Int(value))?;
+                stack.push(Value::Int(value))?;
             }
             op @ 30..=31 => {
                 let target = r.jump_target()?;
                 branch_end = Some(r.at);
                 let jump = if op == 30 {
-                    let Value::Bool(condition) = value_pop(&s, &mut n)? else {
+                    let Value::Bool(condition) = stack.pop()? else {
                         return Err(Error::new("branch condition must be Bool"));
                     };
                     !condition
@@ -3916,16 +4082,16 @@ fn eval_expression_with_witnesses(
                 }
             }
             op @ 32..=47 => {
-                value_push(&mut s, &mut n, Value::Number(f64::from(op - 32)))?;
+                stack.push(Value::Number(f64::from(op - 32)))?;
             }
             48 => {
-                let Value::Int(value) = value_pop(&s, &mut n)? else {
+                let Value::Int(value) = stack.pop()? else {
                     return Err(Error::new("conversion operand type"));
                 };
-                value_push(&mut s, &mut n, Value::Number(f64::from(value)))?;
+                stack.push(Value::Number(f64::from(value)))?;
             }
             op @ 49..=53 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("conversion operand type"));
                 };
                 if op == 49 && value.fract() != 0.0 {
@@ -3942,10 +4108,10 @@ fn eval_expression_with_witnesses(
                 if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&rounded) {
                     return Err(Error::new("integer-conversion-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Int(rounded as i32))?;
+                stack.push(Value::Int(rounded as i32))?;
             }
             54 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("Duration guard expects Number"));
                 };
                 if !value.is_finite()
@@ -3954,10 +4120,10 @@ fn eval_expression_with_witnesses(
                 {
                     return Err(Error::new("duration-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             55 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("DateTime guard expects Number"));
                 };
                 if !value.is_finite()
@@ -3966,16 +4132,16 @@ fn eval_expression_with_witnesses(
                 {
                     return Err(Error::new("datetime-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             60 => {
-                let Value::Number(value) = value_pop(&s, &mut n)? else {
+                let Value::Number(value) = stack.pop()? else {
                     return Err(Error::new("Percent guard expects Number"));
                 };
                 if !value.is_finite() || !(0.0..=100.0).contains(&value) {
                     return Err(Error::new("percent-out-of-range"));
                 }
-                value_push(&mut s, &mut n, Value::Number(value))?;
+                stack.push(Value::Number(value))?;
             }
             57 => {
                 let slot = usize::from(r.u16()?);
@@ -3985,7 +4151,7 @@ fn eval_expression_with_witnesses(
                     .and_then(|window| window.get(field))
                     .copied()
                     .ok_or_else(|| Error::new("temporal projection unavailable"))?;
-                value_push(&mut s, &mut n, value)?;
+                stack.push(value)?;
             }
             58 => {
                 let slot = usize::from(r.u16()?);
@@ -3995,7 +4161,7 @@ fn eval_expression_with_witnesses(
                     .and_then(|schedule| schedule.get(field))
                     .copied()
                     .ok_or_else(|| Error::new("schedule projection unavailable"))?;
-                value_push(&mut s, &mut n, value)?;
+                stack.push(value)?;
             }
             59 => {
                 let slot = usize::from(r.u16()?);
@@ -4005,14 +4171,14 @@ fn eval_expression_with_witnesses(
                     .and_then(|signal| signal.get(field))
                     .copied()
                     .ok_or_else(|| Error::new("true_for projection unavailable"))?;
-                value_push(&mut s, &mut n, value)?;
+                stack.push(value)?;
             }
             56 => {
                 let site = r.u32()?;
-                let Value::Number(origin) = value_pop(&s, &mut n)? else {
+                let Value::Number(origin) = stack.pop()? else {
                     return Err(Error::new("Result trace metadata expects Number"));
                 };
-                let Value::Number(choice) = value_pop(&s, &mut n)? else {
+                let Value::Number(choice) = stack.pop()? else {
                     return Err(Error::new("Result trace metadata expects Number"));
                 };
                 if !origin.is_finite()
@@ -4024,7 +4190,7 @@ fn eval_expression_with_witnesses(
                 {
                     return Err(Error::new("result-trace-out-of-range"));
                 }
-                if site == 0 || n == 0 || trace.events.len() >= trace.bound {
+                if site == 0 || stack.len == 0 || trace.events.len() >= trace.bound {
                     return Err(Error::new("Result trace instruction bound exceeded"));
                 }
                 trace.events.push(ResultTraceEvent {
@@ -4043,30 +4209,65 @@ fn eval_expression_with_witnesses(
                 pc,
                 end: branch_end.unwrap_or(r.at),
                 next_pc: r.at,
-                value: n.checked_sub(1).map(|index| s[index]),
+                value: stack.len.checked_sub(1).map(|index| stack.value(index)),
             });
         }
     }
-    if n != 1 {
+    if stack.len != 1 {
         return Err(Error::new("expression result count"));
     }
-    Ok(s[0])
+    Ok(stack.value(0))
 }
-fn value_push(s: &mut [Value; MAX_STACK], n: &mut usize, v: Value) -> Result<()> {
-    if *n >= MAX_STACK {
-        return Err(Error::new("stack limit"));
+
+// A Value array pads each tag to the alignment of f64. Keep tags separate so
+// all 128 operands fit in 9 bytes each without unaligned loads or heap storage.
+struct ValueStack {
+    bits: [u64; MAX_STACK],
+    types: [Type; MAX_STACK],
+    len: usize,
+}
+
+impl ValueStack {
+    fn new() -> Self {
+        Self {
+            bits: [0; MAX_STACK],
+            types: [Type::Bool; MAX_STACK],
+            len: 0,
+        }
     }
-    s[*n] = v;
-    *n += 1;
-    Ok(())
-}
-fn value_pop(s: &[Value; MAX_STACK], n: &mut usize) -> Result<Value> {
-    if *n == 0 {
-        return Err(Error::new("stack underflow"));
+
+    fn push(&mut self, value: Value) -> Result<()> {
+        if self.len >= MAX_STACK {
+            return Err(Error::new("stack limit"));
+        }
+        self.types[self.len] = value.value_type();
+        self.bits[self.len] = match value {
+            Value::Bool(v) => u64::from(v),
+            Value::Number(v) => v.to_bits(),
+            Value::Int(v) => u64::from(v as u32),
+        };
+        self.len += 1;
+        Ok(())
     }
-    *n -= 1;
-    Ok(s[*n])
+
+    fn value(&self, index: usize) -> Value {
+        let bits = self.bits[index];
+        match self.types[index] {
+            Type::Bool => Value::Bool(bits != 0),
+            Type::Number => Value::Number(f64::from_bits(bits)),
+            Type::Int => Value::Int(bits as i32),
+        }
+    }
+
+    fn pop(&mut self) -> Result<Value> {
+        self.len = self
+            .len
+            .checked_sub(1)
+            .ok_or_else(|| Error::new("stack underflow"))?;
+        Ok(self.value(self.len))
+    }
 }
+
 fn verify_query(code: &[u8], format_version: u16) -> Result<()> {
     eval_query(code, &[], format_version).map(|_| ())
 }
@@ -4958,13 +5159,13 @@ mod tests {
     }
     #[test]
     fn safety_trace_records_mutex_and_satisfied_false_target() {
-        let mutex_initial = [("a", true), ("b", true)]
+        let mutex_initial = [("a", true), ("idle", false), ("b", true)]
             .into_iter()
             .map(|(name, value)| (name.into(), Value::Bool(value)))
             .collect();
         let mutex = vec![Constraint {
             kind: 2,
-            names: vec!["a".into(), "b".into()],
+            names: vec!["a".into(), "idle".into(), "b".into()],
         }];
         let (_, _, mutex_trace) = apply_safety(mutex_initial, &mutex);
         let mutex_rule = &mutex_trace.constraints[0];
@@ -5168,7 +5369,9 @@ mod tests {
         assert_eq!(r.intent("pump"), Some(Value::Bool(true)));
         r.hot_swap(module.clone()).unwrap();
         assert_eq!(r.state("watering"), Some(Value::Bool(true)));
+        assert_eq!(r.intent("pump"), None);
         r.rewind(1).unwrap();
+        assert_eq!(r.intent("pump"), Some(Value::Bool(true)));
         let caps = [
             Capability::new("actuator", "pump", Type::Bool),
             Capability::new("actuator", "valve", Type::Bool),
@@ -5176,5 +5379,144 @@ mod tests {
         ];
         let ghost = r.replay(module, &caps, 1).unwrap();
         assert_eq!(ghost[0].strategy, "control");
+    }
+
+    #[test]
+    fn failed_tick_keeps_the_only_record_and_replacement_drops_old_field_names() {
+        let mut module = int_atomicity_module(12, 28);
+        let mut runtime = Runtime::new(1);
+        runtime.install(module.clone(), false);
+        runtime.activate().unwrap();
+        runtime.set_input("rhs", Value::Int(3)).unwrap();
+        let original = runtime.tick().unwrap().to_json();
+        runtime.set_input("rhs", Value::Int(0)).unwrap();
+        assert_eq!(
+            runtime.tick().unwrap_err().message(),
+            "integer-division-by-zero"
+        );
+        assert_eq!(runtime.journal().back().unwrap().to_json(), original);
+        module.fingerprint += 1;
+        module.inputs[0].name = "divisor".into();
+        module.strategies[0].intents[0].name = "replacement".into();
+        let old_state = std::mem::replace(&mut module.states[0].name, "renamed".into());
+        runtime.hot_swap(module).unwrap();
+        runtime.set_input("divisor", Value::Int(2)).unwrap();
+        let record = runtime.tick().unwrap();
+        assert_eq!(record.tick, 2);
+        assert_eq!(record.inputs["divisor"], Value::Int(2));
+        assert!(!record.inputs.contains_key("rhs"));
+        for intents in [&record.requested_intents, &record.safe_intents] {
+            assert_eq!(intents["replacement"], Value::Int(11));
+            assert!(!intents.contains_key("first"));
+        }
+        for snapshot in [&record.state_before, &record.state_after] {
+            assert!(snapshot.contains_key("renamed"));
+            assert!(!snapshot.contains_key(&old_state));
+        }
+    }
+
+    #[test]
+    fn operand_stack_preserves_types_and_number_bits_at_the_depth_limit() {
+        let mut stack = ValueStack::new();
+        let values = [
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Int(i32::MIN),
+            Value::Int(i32::MAX),
+            Value::Int(-1),
+            Value::Number(-0.0),
+            Value::Number(f64::from_bits(1)),
+            Value::Number(f64::MAX),
+        ];
+        for index in 0..MAX_STACK {
+            stack.push(values[index % values.len()]).unwrap();
+        }
+        assert_eq!(
+            stack.push(Value::Int(1)).unwrap_err().message(),
+            "stack limit"
+        );
+        for index in (0..MAX_STACK).rev() {
+            let actual = stack.pop().unwrap();
+            let expected = values[index % values.len()];
+            match (actual, expected) {
+                (Value::Number(a), Value::Number(b)) => assert_eq!(a.to_bits(), b.to_bits()),
+                _ => assert_eq!(actual, expected),
+            }
+        }
+        assert_eq!(stack.pop().unwrap_err().message(), "stack underflow");
+    }
+
+    #[test]
+    fn recycled_safety_evidence_matches_full_history_across_faults_and_hot_swap() {
+        let names = ["pump", "left", "right", "other", "permit"];
+        let mut module = int_atomicity_module(1, 28);
+        module.inputs = names
+            .iter()
+            .map(|name| Field {
+                name: (*name).into(),
+                value_type: Type::Bool,
+                default: Value::Bool(false),
+            })
+            .collect();
+        module.states.clear();
+        module.strategies[0].transitions.clear();
+        module.strategies[0].intents = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Intent {
+                name: (*name).into(),
+                value_type: Type::Bool,
+                expression: vec![3, i as u8, 0],
+            })
+            .collect();
+        module.constraints = vec![
+            Constraint {
+                kind: 3,
+                names: vec!["pump".into(), "left".into(), "right".into()],
+            },
+            Constraint {
+                kind: 2,
+                names: vec!["left".into(), "right".into(), "other".into()],
+            },
+            Constraint {
+                kind: 1,
+                names: vec!["left".into(), "permit".into()],
+            },
+        ];
+        module.constraints.push(module.constraints[2].clone());
+        let mut device = Runtime::new(1);
+        let mut history = Runtime::new(128);
+        for runtime in [&mut device, &mut history] {
+            runtime.install(module.clone(), false);
+            runtime.activate().unwrap();
+        }
+        for epoch in 0..2 {
+            if epoch == 1 {
+                module.fingerprint += 1;
+                module.constraints.reverse();
+                module.constraints[2].names.swap(0, 2);
+                device.hot_swap(module.clone()).unwrap();
+                history.hot_swap(module.clone()).unwrap();
+            }
+            for mask in (0..32).chain((0..32).rev()) {
+                for (i, name) in names.iter().enumerate() {
+                    let value = Value::Bool(mask & (1 << i) != 0);
+                    device.set_input(name, value).unwrap();
+                    history.set_input(name, value).unwrap();
+                }
+                let record = device.tick().unwrap();
+                let expected = history.tick().unwrap();
+                assert_eq!(record.to_json(), expected.to_json(), "mask {mask}");
+                assert!(record.faults.windows(2).all(|w| w[0] < w[1]));
+                assert!(!violates_safety(&record.safe_intents, &module.constraints));
+                if mask == 3 {
+                    assert_eq!(
+                        record.faults,
+                        ["requires:left:permit", "requires:pump:left|right"]
+                    );
+                    assert_eq!(record.safe_intents["pump"], Value::Bool(false));
+                }
+            }
+        }
     }
 }

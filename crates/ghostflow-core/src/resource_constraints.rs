@@ -395,7 +395,7 @@ impl Plan {
             .iter()
             .map(|(port, alias)| (port.clone(), Value::Bool(union_safe[alias])))
             .collect();
-        if crate::apply_safety(named_safe.clone(), &m.constraints).0 != named_safe {
+        if crate::violates_safety(&named_safe, &m.constraints) {
             return Err(Error::new(
                 "authored resource safe map conflicts with local constraints",
             ));

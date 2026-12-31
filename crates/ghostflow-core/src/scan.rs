@@ -4,12 +4,13 @@
 //! opt in provide one complete latched frame, and receive the trace produced by
 //! that exact evaluation. It performs no I/O and applies no physical outputs.
 
-use std::collections::BTreeSet;
-
 use crate::{
     context_runtime::Facts, schedule_clock::ClockSnapshot, solar_runtime::ScheduleInput, Error,
-    Result, Runtime, TickRecord, Value,
+    Result, Runtime, TickRecord, Value, MAX_INPUTS,
 };
+
+const NOT_SUPPLIED: u8 = u8::MAX;
+const _: () = assert!(MAX_INPUTS <= NOT_SUPPLIED as usize);
 
 pub const SCAN_FRAME_V1_MAX_EXACT_INTEGER: u64 = 9_007_199_254_740_991;
 pub const RESERVED_CLOCK_INPUT: &str = "__gf_now_ms";
@@ -45,6 +46,7 @@ pub type ScanOutcome = ScanOutcomeV1;
 /// without a self-reference and legacy setter/tick callers remain unchanged.
 pub struct ScanDriver {
     runtime: Box<Runtime>,
+    expected_input_count: usize,
     first_scan_tick: u64,
     next_scan_id: Option<u64>,
     last_time_ms: Option<u64>,
@@ -87,15 +89,25 @@ impl ScanDriver {
                 reason_ordinal: None,
                 event_pending: false,
             });
-        Self {
+        let mut driver = Self {
             first_scan_tick: runtime.next_tick,
             runtime,
+            expected_input_count: 0,
             next_scan_id: Some(0),
             last_time_ms: None,
             restart,
             stage_accounting: None,
             alarms: None,
+        };
+        // A driver owns a fixed module and clock/provider bindings for its run.
+        if let Some(module) = &driver.runtime.module {
+            driver.expected_input_count = module
+                .inputs
+                .iter()
+                .filter(|f| !driver.derived_input(&f.name) && !driver.lifecycle_input(&f.name))
+                .count();
         }
+        driver
     }
 
     /// Supplies the hardware-confirmed reason and whether this boot still has
@@ -264,6 +276,12 @@ impl ScanDriver {
     /// Validates a complete host frame without changing runtime state, inputs,
     /// sequence, clock, journal, or output intents.
     pub fn validate_scan_frame(&self, frame: &ScanFrameV1) -> Result<()> {
+        self.index_frame(frame, &mut [NOT_SUPPLIED; MAX_INPUTS])
+    }
+
+    // Map each module slot to its source in the frame. This is also the
+    // duplicate check, so validation needs no heap or second name lookup.
+    fn index_frame(&self, frame: &ScanFrameV1, sources: &mut [u8; MAX_INPUTS]) -> Result<()> {
         if frame.scan_id > SCAN_FRAME_V1_MAX_EXACT_INTEGER {
             return Err(Error::new("scan id exceeds exact number range"));
         }
@@ -294,11 +312,7 @@ impl ScanDriver {
         if self.runtime.active_strategy.is_none() {
             return Err(Error::new("runtime is not active"));
         }
-        let expected_input_count = module
-            .inputs
-            .iter()
-            .filter(|field| !self.derived_input(&field.name) && !self.lifecycle_input(&field.name))
-            .count();
+        let expected_input_count = self.expected_input_count;
         if frame.inputs.len() != expected_input_count {
             return Err(Error::new(format!(
                 "expected {expected_input_count} complete inputs, got {}",
@@ -306,37 +320,40 @@ impl ScanDriver {
             )));
         }
 
-        let mut supplied = BTreeSet::new();
-        for input in &frame.inputs {
+        let mut cursor = 0;
+        for (source, input) in frame.inputs.iter().enumerate() {
             if self.lifecycle_input(&input.name) {
                 return Err(Error::new("restart lifecycle input is runtime-derived"));
             }
             if self.derived_input(&input.name) {
                 return Err(Error::new("reserved input is runtime-derived"));
             }
-            if !supplied.insert(input.name.as_str()) {
+            // Hosts normally send fields in module order. Allow any order,
+            // including gaps occupied by clock and provider inputs.
+            let index = if module
+                .inputs
+                .get(cursor)
+                .is_some_and(|f| f.name == input.name)
+            {
+                Some(cursor)
+            } else {
+                module.inputs.iter().position(|f| f.name == input.name)
+            };
+            if index.is_some_and(|i| sources[i] != NOT_SUPPLIED) {
                 return Err(Error::new(format!("duplicate input {}", input.name)));
             }
             if matches!(input.value, Value::Number(number) if !number.is_finite()) {
                 return Err(Error::new(format!("non-finite input {}", input.name)));
             }
-            let field = module
-                .inputs
-                .iter()
-                .find(|field| field.name == input.name)
-                .ok_or_else(|| Error::new(format!("unknown input {}", input.name)))?;
-            if field.value_type != input.value.value_type() {
+            let index = index.ok_or_else(|| Error::new(format!("unknown input {}", input.name)))?;
+            if module.inputs[index].value_type != input.value.value_type() {
                 return Err(Error::new(format!("input type mismatch {}", input.name)));
             }
+            sources[index] = source as u8;
+            cursor = index + 1;
         }
-        for field in &module.inputs {
-            if !self.derived_input(&field.name)
-                && !self.lifecycle_input(&field.name)
-                && !supplied.contains(field.name.as_str())
-            {
-                return Err(Error::new(format!("missing input {}", field.name)));
-            }
-        }
+        // Exactly the expected number of distinct, known host fields proves
+        // completeness. Module loading already rejects duplicate field names.
         if self
             .restart
             .as_ref()
@@ -518,6 +535,30 @@ impl ScanDriver {
                     .any(|prefix| name.starts_with(prefix))))
     }
 
+    // Release the slot index before entering the deeper evaluation call tree.
+    #[inline(never)]
+    fn latch_frame(&mut self, frame: &ScanFrameV1) -> Result<()> {
+        let mut sources = [NOT_SUPPLIED; MAX_INPUTS];
+        self.index_frame(frame, &mut sources)?;
+        if let Some(alarms) = &self.alarms {
+            alarms.preflight()?;
+        }
+
+        // Never combine a framed scan with pending legacy setter values.
+        self.runtime.clear_inputs();
+        for (index, &source) in sources[..self.runtime.inputs.len()].iter().enumerate() {
+            if source == NOT_SUPPLIED {
+                continue;
+            }
+            let value = frame.inputs[usize::from(source)].value;
+            if let Err(error) = self.runtime.assign_input_at(index, value) {
+                self.runtime.clear_inputs();
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     fn scan_inner(
         &mut self,
         frame: &ScanFrameV1,
@@ -525,21 +566,7 @@ impl ScanDriver {
         schedules: Option<(ClockSnapshot<'_>, &[ScheduleInput<'_>], u16)>,
         resource_binding: Option<&[u8]>,
     ) -> Result<()> {
-        self.validate_scan_frame(frame)?;
-        if let Some(alarms) = &self.alarms {
-            alarms.preflight()?;
-        }
-
-        // Never combine a framed scan with pending legacy setter values.
-        self.runtime.clear_inputs();
-        for input in &frame.inputs {
-            // Validation above establishes that these setters cannot fail for
-            // this installed module. Keep the error path defensive regardless.
-            if let Err(error) = self.runtime.set_input(&input.name, input.value) {
-                self.runtime.clear_inputs();
-                return Err(error);
-            }
-        }
+        self.latch_frame(frame)?;
         if let Some(restart) = &self.restart {
             let reason = f64::from(
                 restart
@@ -1014,6 +1041,59 @@ mod tests {
         let mut driver = ScanDriver::new(runtime);
         driver.scan(frame(0, 0)).unwrap();
         assert_eq!(driver.runtime().journal().len(), 1);
+    }
+
+    #[test]
+    fn shuffled_maximum_frame_rejects_a_same_length_duplicate_before_overwriting_history() {
+        let mut module = Module::load(MODULE).unwrap();
+        let mut first = frame(0, 0);
+        for index in module.inputs.len()..crate::MAX_INPUTS {
+            let name = format!("extra_{index}");
+            module.inputs.push(Field {
+                name: name.clone(),
+                value_type: Type::Int,
+                default: Value::Int(0),
+            });
+            first.inputs.push(ScanInput {
+                name,
+                value: Value::Int(index as i32),
+            });
+        }
+        let mut runtime = Runtime::new(1);
+        runtime.install(module, false);
+        for name in ["pump", "valve"] {
+            runtime
+                .add_capability(Capability::new("actuator", name, Type::Bool))
+                .unwrap();
+        }
+        runtime.activate().unwrap();
+        let mut driver = runtime.into_scan_driver();
+        first.inputs.reverse();
+        driver.scan_committed(&first).unwrap();
+        let original = driver.runtime().journal().back().unwrap().to_json();
+        let mut next = first;
+        next.scan_id = 1;
+        next.logical_time_ms = 1;
+        next.inputs[1].name = next.inputs[0].name.clone();
+        let error = driver.scan_committed(&next).unwrap_err();
+        assert_eq!(error.message(), "duplicate input extra_127");
+        assert_eq!(driver.next_scan_id(), Some(1));
+        assert_eq!(
+            driver.runtime().journal().back().unwrap().to_json(),
+            original
+        );
+        next.inputs[1].name = "extra_126".into();
+        next.inputs[0].value = Value::Int(-1);
+        driver.scan_committed(&next).unwrap();
+        let inputs = &driver.runtime().journal().back().unwrap().inputs;
+        assert_eq!(inputs["extra_127"], Value::Int(-1));
+        assert_eq!(inputs["extra_126"], Value::Int(126));
+        let mut runtime = driver.into_runtime();
+        assert!(runtime
+            .tick()
+            .unwrap_err()
+            .message()
+            .contains("missing input"));
     }
 
     #[test]

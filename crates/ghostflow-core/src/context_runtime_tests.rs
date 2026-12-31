@@ -497,7 +497,7 @@ fn calendar_same_scan_rejects_presence_revision_and_content_disagreement_atomica
             .contains("inconsistent shared calendar snapshot"));
         assert_eq!(runtime.context_checkpoint().unwrap(), pristine);
         assert_eq!(runtime.state("counter"), Some(Value::Int(10)));
-        assert!(runtime.safe_intents.is_empty());
+        assert!(!runtime.intents_live);
         assert!(runtime.journal.is_empty());
     }
     // A rejected future clock was not committed: an earlier valid scan succeeds.
@@ -1006,6 +1006,21 @@ mod sequential {
         edit(n, ConfigValue::Scalar(Value::Number(20.0 + (n % 2) as f64)))
     }
     #[test]
+    fn keyed_range_after_a_config_has_its_own_live_view() {
+        let mut program = runtime(true, true).module.unwrap();
+        let schedules = &mut program.schedules.as_mut().unwrap().strategies[0].schedules;
+        schedules.swap(0, 1);
+        program.strategies[0].intents[0].expression = vec![58, 1, 0, 2];
+        let mut r = activate(program, true);
+        tick(&mut r, 60 * MIN, 60 * MIN, None).unwrap();
+        assert_eq!(r.intent("allowed"), Some(Value::Bool(true)));
+        assert!(r.context_live_range(6).is_none());
+        let view = r.context_live_range(7).unwrap();
+        assert!(view.active && view.consumed(0, 1));
+        assert_eq!(view.occurrence.unwrap().planned_wall_ms, 60 * MIN);
+    }
+
+    #[test]
     fn settings_migrate_all_prefixes_and_reject_replay() {
         let mut old = runtime(false, false);
         let mut r = runtime(true, false);
@@ -1334,6 +1349,56 @@ fn utc_range_program() -> Module {
 }
 
 #[test]
+fn interleaved_settings_keep_schedule_slots_and_checkpoint_order() {
+    let mut program = periodic();
+    let mut range = utc_range_program().schedules.unwrap().strategies.remove(0);
+    let PulseDescriptor::Context(descriptor) = &mut range.schedules[0] else {
+        unreachable!();
+    };
+    descriptor.site = 8;
+    let strategy = &mut program.schedules.as_mut().unwrap().strategies[0];
+    // Periodic(7), Config(6), Range(8). The Range is projection 2, not 1.
+    strategy.schedules.extend(range.schedules);
+    strategy
+        .prelude
+        .push(schedule_vm::PreludeEntry::Schedule(2));
+    program.format_version = 12;
+    program.strategies[0].intents[0].expression = vec![58, 2, 0, 2];
+    let activate = |epoch| {
+        let mut runtime = Runtime::new(1);
+        runtime.install(program.clone(), false);
+        runtime
+            .activate_with_context(&context_runtime::Activation {
+                boot_epoch: epoch,
+                terminal_capacity: 8,
+                bindings: vec![],
+            })
+            .unwrap();
+        runtime
+    };
+    let mut facts = periodic_facts();
+    let mut range_fact = facts.schedules[0].clone();
+    range_fact.site = 8;
+    facts.schedules.push(range_fact);
+    let mut runtime = activate(1);
+    inputs(&mut runtime, 1, 0, Some(1));
+    let admitted = runtime.tick_with_context(clock(1, 0, 140), &facts).unwrap();
+    assert_eq!(admitted.safe_intents["allowed"], Value::Bool(true));
+    assert!(admitted
+        .context_trace
+        .iter()
+        .any(|o| o.site == 8 && o.decision == "Due"));
+    let checkpoint = runtime.context_checkpoint().unwrap();
+    let mut reboot = activate(2);
+    reboot.restore_context_checkpoint(&checkpoint).unwrap();
+    assert_eq!(reboot.context_checkpoint().unwrap(), checkpoint);
+    inputs(&mut reboot, 2, 0, Some(1));
+    let restored = reboot.tick_with_context(clock(2, 0, 141), &facts).unwrap();
+    assert_eq!(restored.safe_intents["allowed"], Value::Bool(false));
+    assert_eq!(restored.inputs["__gf_config_6_value"], Value::Number(10.0));
+}
+
+#[test]
 fn utc_range_context_failure_rolls_back_and_checkpoint_never_resumes() {
     let mut runtime = Runtime::new(8);
     runtime.install(utc_range_program(), false);
@@ -1483,7 +1548,7 @@ fn context_scan_failure_keeps_occurrence_and_sequence_available_for_retry() {
         assert_eq!(driver.runtime().context_checkpoint().unwrap(), before);
         assert_eq!(driver.runtime().state("counter"), Some(Value::Int(10)));
         assert_eq!(driver.runtime().journal.len(), 1);
-        assert!(driver.runtime().inputs.iter().all(Option::is_none));
+        assert!(driver.runtime().supplied.iter().all(|word| *word == 0));
         assert_eq!(driver.next_scan_id(), Some(1));
         assert_eq!(driver.scan_last_time_ms(), Some(0));
     }
@@ -2342,7 +2407,7 @@ fn pid_reads_staged_config_result_and_rolls_back_with_failed_vm() {
             .tick_with_context(clock(1, mono, mono), &facts)
             .unwrap();
     }
-    assert_eq!(runtime.safe_intents["vent"], Value::Number(10.0));
+    assert_eq!(runtime.intent("vent"), Some(Value::Number(10.0)));
     let emission = |id: &str, revision, position, result| SettingsEvent {
         program_fingerprint: 85,
         event_id: id.into(),
@@ -2367,7 +2432,7 @@ fn pid_reads_staged_config_result_and_rolls_back_with_failed_vm() {
         .tick_with_context(clock(1, 20_000, 20_000), &facts)
         .is_err());
     assert_eq!(runtime.context_checkpoint().unwrap(), before);
-    assert_eq!(runtime.safe_intents["vent"], Value::Number(10.0));
+    assert_eq!(runtime.intent("vent"), Some(Value::Number(10.0)));
     inputs(&mut runtime, 1, 20_000, Some(1));
     let record = runtime
         .tick_with_context(clock(1, 20_000, 20_000), &facts)
