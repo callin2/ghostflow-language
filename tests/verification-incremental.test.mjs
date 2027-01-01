@@ -372,6 +372,24 @@ test('an ordered batch pins its inputs before awaiting and keeps single-call evi
   await assert.rejects(grouped.verifyBatch([large, large, large]), /batch: request byte limit/);
 });
 
+test('a batch that loses a violation during capture cannot report empty success', async () => {
+  const session = createVerificationSession();
+  const { format, candidate: program, plan, scenarios } = disconnectExample();
+  const violation = { format, program, plan, scenarios };
+  assert.equal((await session.verifyBatch([violation])).status, 'violated');
+  const shrinking = new Proxy([violation], {
+    get(target, key) {
+      const value = target[key];
+      if (key === 'length') target.length = 0;
+      return value;
+    },
+  });
+  await assert.rejects(session.verifyBatch(shrinking), /batch: sparse array/);
+  const inputs = [violation, violation];
+  Object.defineProperty(inputs, 0, { get() { inputs.length = 1; return violation; } });
+  await assert.rejects(session.verifyBatch(inputs), /batch: sparse array/);
+});
+
 test('unchanged object identity cannot hide extra fields, getters or a change to the plan', async () => {
   const { format, program, plan, scenarios } = disconnectExample();
   const request = { format, program, plan, scenarios };

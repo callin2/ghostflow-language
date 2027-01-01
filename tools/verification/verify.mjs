@@ -343,12 +343,15 @@ export function createVerificationSession() {
   return Object.freeze({
     async verify(input) { return run(captureRequest(input, cache), cache); },
     async verifyBatch(input) {
-      const requests = list(input, 'batch', 1, 1024);
+      if (!Array.isArray(input)) fail('batch', 'expected array');
+      // Capture the bound once. A proxy or an element getter can shrink the
+      // array while it is being read; a missing revision must fail the batch.
+      const count = bounded(input.length, 'batch.length', 1, 1024);
       const captured = [];
-      let bytes = requests.length + 1; // brackets and commas
-      for (let i = 0, count = requests.length; i < count; i++) {
-        if (!Object.hasOwn(requests, i)) fail('batch', 'sparse array');
-        const item = captureRequest(requests[i], cache);
+      let bytes = count + 1; // brackets and commas
+      for (let i = 0; i < count; i++) {
+        if (!Object.hasOwn(input, i)) fail('batch', 'sparse array');
+        const item = captureRequest(input[i], cache);
         bytes += item.bytes;
         if (bytes > 8 * 1024 * 1024) fail('batch', 'request byte limit exceeded');
         captured.push(item);
