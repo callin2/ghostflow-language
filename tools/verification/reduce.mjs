@@ -1,6 +1,6 @@
 import { digest, same } from './common.mjs';
 import { monitor, ruleVerdict } from './monitor.mjs';
-import { validateTape, valueAt } from './observations.mjs';
+import { valueAt } from './observations.mjs';
 
 function caseVerdict(bound, result) {
   return ruleVerdict({ violations: result.violation, triggers: result.triggers, minTriggers: bound.rule.minTriggers ?? 1,
@@ -80,13 +80,15 @@ export async function reduceWitness(context, target, options, expired) {
     if (stats.attempted >= options.maxAttempts) { exhausted = 'attempt-limit'; return false; }
     stats.attempted++;
     const candidate = { ...scenario, actions: next };
+    let currentRun, referenceRun;
     try {
-      validateTape(candidate, program.compilation.manifest);
-      if (reference) validateTape(candidate, reference.compilation.manifest);
+      const prepared = context.prepareScenario(candidate, true);
+      currentRun = prepared.bind(program);
+      referenceRun = reference && prepared.bind(reference);
     } catch { stats.invalid++; return false; }
     try {
-      const fresh = await context.execute(program, candidate, true);
-      const prior = reference && await context.execute(reference, candidate, true);
+      const fresh = await currentRun.run();
+      const prior = referenceRun && await referenceRun.run();
       if (!same(signature(target, fresh.scans, map, prior?.scans), expected)) return false;
       // Replay selects the earliest failing scan, then plan order for ties.
       // A shortened history that exposes another failure first is a different

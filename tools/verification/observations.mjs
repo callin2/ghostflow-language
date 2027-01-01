@@ -42,24 +42,27 @@ function readings({ runtime, sensors, submitted, index }, origins, pending) {
   return Object.fromEntries(fields);
 }
 
-export function checkScenarioScope(scenario) {
+export function checkScenarioScope(scenario, text = JSON.stringify(scenario)) {
   if (!scenario || scenario.plant !== undefined || scenario.accounting !== undefined) {
     fail('scenario', 'requires an open-loop sensor scenario without accounting');
   }
-  if (Buffer.byteLength(JSON.stringify(scenario)) > 256 * 1024) fail('scenario', 'byte limit exceeded');
+  if (Buffer.byteLength(text) > 256 * 1024) fail('scenario', 'byte limit exceeded');
 }
 
 export function validateTape(scenario, manifest) {
   const count = validateScenario(scenario, manifest);
-  if (scenario.actions.at(-1).kind !== 'scan') fail('actions', 'unconsumed input after final scan');
+  requireFinalScan(scenario);
   return count;
 }
 
+export function requireFinalScan(scenario) {
+  if (scenario.actions.at(-1).kind !== 'scan') fail('actions', 'unconsumed input after final scan');
+}
+
 export async function observeScenario(replay, runId, scenario) {
-  checkScenarioScope(scenario);
   const scans = [], origins = new Map(), pending = new Map();
   let cursor = 0;
-  await replay(scenario, (row, context) => {
+  await replay((row, context) => {
     for (; cursor < context.index; cursor++) {
       const action = scenario.actions[cursor];
       if (action.kind === 'sample') pending.set(action.name, cursor);

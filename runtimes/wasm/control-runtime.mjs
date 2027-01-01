@@ -1368,6 +1368,11 @@ async function instantiateControlRuntime(wasmBytes, artifact, options, instantia
 }
 
 export class ControlRuntime {
+  // The Rust ABI owns all program and conditioner state on handles. Keep
+  // at most one idle allocator per module, never an activated handle. This
+  // also bounds retention when a session visits many different programs.
+  static #idleReplay = new WeakMap();
+
   // Repeated virtual scenarios on one source-bound artifact. Validation owns
   // the copies; the factory accepts no replacement artifact or activation
   // options. Each start loads and activates a fresh Rust VM and conditioners.
@@ -1380,12 +1385,10 @@ export class ControlRuntime {
     const prepared = await prepareControlRuntime(null, artifact, freeze(copy(options)), instantiate, !framed, null, module);
     const { manifest } = prepared.checkedManifest;
     const items = Object.freeze([...manifest.sensors, ...(manifest.sensorInstances ?? [])]);
-    // State lives on Rust handles. Only the private allocator and compiled
-    // module can survive disposal. Never lend a busy or failed instance.
-    let idle;
     return async () => {
-      const exports = idle ?? new WebAssembly.Instance(module).exports;
-      idle = undefined;
+      const pool = ControlRuntime.#idleReplay;
+      const exports = pool.get(module) ?? new WebAssembly.Instance(module).exports;
+      pool.delete(module);
       const result = await startControlRuntime(prepared, exports);
       const host = new ControlRuntime(result.runtime, result.checkedManifest, result.sensors, result.signals, result.afterEvents,
         framed, result.temporalEpoch, result.hasSolar, result.afterEventEpoch, result.hasSchedules, result.hasContext);
@@ -1407,7 +1410,9 @@ export class ControlRuntime {
           if (disposed) return;
           disposed = true;
           host.dispose();
-          if (!failed && exports.memory.buffer.byteLength <= 4 * 1024 * 1024) idle ??= exports;
+          if (!failed && exports.memory.buffer.byteLength <= 4 * 1024 * 1024 && !pool.has(module)) {
+            pool.set(module, exports);
+          }
         },
       };
     };

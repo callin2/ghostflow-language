@@ -8,7 +8,8 @@ import { SoftwareInputProducer } from './software-input-producer.mjs';
 
 export const scenarioWasm = new URL('../target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm', import.meta.url);
 
-export function runSensorScenario(wasm, artifact, scenario, observe) {
+export async function runSensorScenario(wasm, artifact, scenario, observe) {
+  validateScenario(scenario, artifact.manifest);
   return runScenario(artifact.manifest, scenario, observe, (legacy, options) => {
     const instantiate = legacy ? ControlRuntime.instantiate : ControlRuntime.instantiateFramed;
     return instantiate.call(ControlRuntime, wasm, artifact, options);
@@ -19,19 +20,22 @@ export function runSensorScenario(wasm, artifact, scenario, observe) {
 // of its session. Keep only the last activation per program and engine.
 export function createSensorReplay(module, artifact) {
   let previous;
-  return (scenario, observe) => runScenario(artifact.manifest, scenario, observe, async (legacy, options) => {
+  async function activate(legacy, options) {
     const key = JSON.stringify([legacy, options]);
     if (previous?.key === key) return previous.start();
     const start = await ControlRuntime.prepareReplay(await module(), artifact, options, !legacy);
     previous = { key, start };
     return start();
-  });
+  }
+  return scenario => {
+    const count = validateScenario(scenario, artifact.manifest);
+    return { count, replay: observe => runScenario(artifact.manifest, scenario, observe, activate) };
+  };
 }
 
 // The CLI and the verifier use the same activation, input producer and commit
 // sequence. Observe a completed step while its conditioners are still alive.
 async function runScenario(manifest, scenario, observe, start) {
-  validateScenario(scenario, manifest);
   const certified = manifest.signals?.some(signal => signal.kind === 'true-for');
   const hasAfterEvent = manifest.signals?.some(signal => signal.kind === 'after-event');
   const hasSolar = manifest.schedules?.some(schedule => schedule.kind === 'solar');

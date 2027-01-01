@@ -270,6 +270,42 @@ test('the same sequence has identical full and incremental outcomes, first failu
   assert.ok(result.reused > 0 && Object.values(result.counts).every(n => n > 0));
 });
 
+test('alternating programs on one module loads each policy and never retains a previous input', async () => {
+  const module = await loadRuntime().module();
+  const { program, candidate } = disconnectExample();
+  const starts = [];
+  for (const { source, filename } of [program, candidate]) {
+    starts.push(await ControlRuntime.prepareReplay(module, await compileSource(source, { filename }), {}, true));
+  }
+  for (const index of [0, 1, 0]) {
+    const host = await starts[index]();
+    try {
+      assert.equal(host.sampleIdentity('level'), null);
+      const initial = host.step(pumpFrame(20));
+      assert.equal(initial.frame.scanId, 0);
+      assert.equal(initial.vm.stateBefore.run, false);
+      assert.equal(initial.vm.safe.pump, true);
+      const frame = pumpFrame(20, 1000);
+      frame.samples.level.quality = 'Disconnected';
+      const disconnected = host.step(frame);
+      assert.equal(disconnected.vm.safe.pump, index === 1);
+    } finally {
+      host.dispose();
+    }
+  }
+});
+
+test('comparison checks both input schemas before running either VM', async () => {
+  const { format, program, candidate, plan, scenarios } = disconnectExample();
+  const renamed = { ...candidate, source: candidate.source.replaceAll('soil', 'moisture') };
+  const result = await verifyProgram({ format, program, candidate: renamed, plan, scenarios });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.outcome, 'incomplete');
+  assert.equal(result.coverage.rejected, 1);
+  assert.equal(result.work.execution.evaluated, 0);
+  assert.match(result.runs[0].diagnostic, /soil/);
+});
+
 test('same GFB with a new expiry policy invalidates execution and its dependent verdict', async () => {
   const { program, plan, format, scenarios } = disconnectExample();
   scenarios[0].actions.splice(5, 1);

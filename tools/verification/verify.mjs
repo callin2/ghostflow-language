@@ -4,7 +4,7 @@ import { bounded, capture, digest, fail, list, same, sha256, shape, snapshot, va
 import { batchContexts, newCache, verificationContext } from './cache.mjs';
 import { boundaryGrid, maxCases } from './generate.mjs';
 import { ruleVerdict } from './monitor.mjs';
-import { checkScenarioScope, point, validateTape, valueAt } from './observations.mjs';
+import { point, valueAt } from './observations.mjs';
 import { comparePremises, compareScans, comparisonPlan } from './compare.mjs';
 import { reduceWitness, referenceChecks } from './reduce.mjs';
 
@@ -179,7 +179,7 @@ function matchesSnapshot(input, saved) {
   if (Array.isArray(saved)) {
     if (!Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype ||
         input.length !== saved.length || Object.hasOwn(input, 'map')) return false;
-    for (let i = 0; i < saved.length; i++) {
+    for (let i = saved.length - 1; i >= 0; i--) {
       const item = Object.getOwnPropertyDescriptor(input, i);
       if (!item || !matchesSnapshot(item.value, saved[i])) return false;
     }
@@ -188,7 +188,8 @@ function matchesSnapshot(input, saved) {
   if (Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype) return false;
   const keys = Object.keys(input);
   if (keys.length !== Object.keys(saved).length) return false;
-  for (const key of keys) {
+  for (let i = keys.length - 1; i >= 0; i--) {
+    const key = keys[i];
     if (!Object.hasOwn(saved, key) ||
         !matchesSnapshot(Object.getOwnPropertyDescriptor(input, key).value, saved[key])) return false;
   }
@@ -200,6 +201,9 @@ function captureRequest(input, cache) {
   if (prior && matchesSnapshot(input, prior.request)) {
     return { input, request: prior.request, requestSha256: prior.report.requestSha256, bytes: prior.requestBytes };
   }
+  // Once an editable object diverges, don't walk an obsolete snapshot on
+  // every revision. Only a newly retained report can supply a new hint.
+  if (prior) cache.hints.delete(input);
   const text = snapshot(input);
   return { input, request: JSON.parse(text), requestSha256: sha256(text), bytes: Buffer.byteLength(text) };
 }
@@ -245,20 +249,19 @@ async function run({ input, request, requestSha256, bytes: requestBytes }, cache
   let failure, stop, bytes = 0;
   for (const { scenario, cell } of cases(request, grid)) {
     if (expired()) { stop = 'time-limit'; break; }
-    checkScenarioScope(scenario);
+    const prepared = context.prepareScenario(scenario);
     if (identities.has(scenario.id)) fail('scenario', `duplicate scenario id ${scenario.id}`);
     identities.add(scenario.id);
-    const prepared = context.prepareScenario(scenario);
     const entry = { id: scenario.id, scenarioSha256: prepared.scenarioSha256, ...(cell === undefined ? {} :
       { cell, values: grid.coverage.axes.map(({ action, field }) => scenario.actions[action][field]) }) };
     let trace, referenceTrace;
     try {
-      const scans = validateTape(scenario, base.compilation.manifest);
-      if (candidate) validateTape(scenario, candidate.program.compilation.manifest);
-      if (coverage.scans + scans > maxScans) { stop = 'scan-limit'; break; }
-      coverage.scans += scans;
-      referenceTrace = await prepared.run(base);
-      trace = candidate ? await prepared.run(candidate.program) : referenceTrace;
+      const left = prepared.bind(base);
+      const right = candidate && prepared.bind(candidate.program);
+      if (coverage.scans + left.count > maxScans) { stop = 'scan-limit'; break; }
+      coverage.scans += left.count;
+      referenceTrace = await left.run();
+      trace = right ? await right.run() : referenceTrace;
     } catch (error) {
       coverage.rejected++;
       if (cell !== undefined) coverage.grid.rejected++;

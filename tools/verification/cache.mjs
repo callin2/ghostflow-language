@@ -5,7 +5,7 @@ import { createSensorReplay } from '../scenario-sensors.mjs';
 import { canonicalJson } from '../canonical-json.mjs';
 import { loadRuntime } from './runtime.mjs';
 import { assertControl, digest, sha256 } from './common.mjs';
-import { observationReader, observeScenario } from './observations.mjs';
+import { checkScenarioScope, observationReader, observeScenario, requireFinalScan } from './observations.mjs';
 import { bindPlan, monitor } from './monitor.mjs';
 
 // All entries are process-local, privately owned, bounded and disposable.
@@ -156,23 +156,32 @@ function contextFor(cache, { module, wasmSha256, identity, identityScope }) {
     cache.plans.put(key, bound);
     return bound;
   }
-  function prepareScenario(scenario) {
+  function prepareScenario(scenario, fresh = false) {
     const text = canonicalJson(scenario);
-    const scenarioSha256 = sha256(text);
-    return { scenarioSha256, run: program => execute(program, scenario, false, text, scenarioSha256) };
+    checkScenarioScope(scenario, text);
+    const scenarioSha256 = fresh ? undefined : sha256(text);
+    // Validate against each program before running either side. The captured
+    // scenario is private; only its bound replay can consume this scan budget.
+    function bind(program) {
+      let runner = cache.replays.get(program);
+      if (runner?.module !== module) {
+        runner = { module, prepare: createSensorReplay(module, program.compilation) };
+        cache.replays.set(program, runner);
+      }
+      const { count, replay } = runner.prepare(scenario);
+      requireFinalScan(scenario);
+      return { count, run: () => execute(program, scenario, replay, text, scenarioSha256) };
+    }
+    return { scenarioSha256, bind };
   }
-  async function execute(program, scenario, fresh, text, scenarioSha256) {
+  async function execute(program, scenario, replay, text, scenarioSha256) {
+    const fresh = scenarioSha256 === undefined;
     const key = !fresh && traceKey(engine, program, scenarioSha256);
     if (!fresh) dependencies?.push(['traces', key]);
     const cached = !fresh && cache.traces.get(key);
     if (cached) { stats.execution.reused++; return cached; }
     stats.execution.evaluated++;
-    let runner = cache.replays.get(program);
-    if (runner?.module !== module) {
-      runner = { module, replay: createSensorReplay(module, program.compilation) };
-      cache.replays.set(program, runner);
-    }
-    const scans = await observeScenario(runner.replay, program.runId(text), scenario);
+    const scans = await observeScenario(replay, program.runId(text), scenario);
     const encoded = canonicalJson(scans);
     const result = { scans, scanSha256: sha256(encoded) };
     if (!fresh) cache.traces.put(key, result, false, Buffer.byteLength(encoded) + 90);
@@ -250,8 +259,7 @@ function contextFor(cache, { module, wasmSha256, identity, identityScope }) {
     });
   }
   return { engine, buildRecord: { identity, identityScope }, stats, build, bindReference, prepareScenario, evaluate, recall, remember,
-    execute: (program, scenario, fresh = false) => fresh
-      ? execute(program, scenario, true, canonicalJson(scenario)) : prepareScenario(scenario).run(program) };
+    execute: (program, scenario, fresh = false) => prepareScenario(scenario, fresh).bind(program).run() };
 }
 
 function sameBuild(record, identity, identityScope) {

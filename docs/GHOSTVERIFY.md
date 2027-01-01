@@ -226,9 +226,10 @@ and limits their combined results to 32 MiB. A concurrent rebuild can affect
 the next call. Identical bytes can share a compiled module. For a given
 program, the verifier retains the last validated activation profile. Each
 scenario, reduction attempt and model path starts with a new Rust VM handle,
-conditioners and scan history. A disposed replay can leave one idle WASM
-instance for that profile, up to 4 MiB. Concurrent replays use separate
-instances. A failed VM step discards the instance on disposal.
+conditioners and scan history. After disposal, at most one idle WASM instance
+of up to 4 MiB is kept per compiled module. A new replay always loads and
+activates its own program. Concurrent replays use separate instances.
+A failed VM step discards the instance on disposal.
 
 Changed inputs run through the VM before rule reuse. Each decision key covers
 the rule and its complete observed columns, time, order and engine. An unchanged
