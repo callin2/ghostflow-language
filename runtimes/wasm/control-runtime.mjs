@@ -1181,7 +1181,7 @@ function verifySourceBoundContext(artifact, compiledBytes, manifest, bytecodeFor
     throw new Error('composition manifest does not match canonical source');
 }
 
-async function instantiateControlRuntime(wasmBytes, artifact = {}, options, instantiateRuntime, supportsSchedules, rollingOwner) {
+async function prepareControlRuntime(wasmBytes, artifact = {}, options, instantiateRuntime, supportsSchedules, rollingOwner, replayModule) {
   if (options.instructionWitnesses !== undefined && typeof options.instructionWitnesses !== 'boolean') throw new Error('instructionWitnesses must be Boolean');
   if (options.instructionWitnesses && instantiateRuntime !== FramedGhostFlowRuntime.instantiate) throw new Error('instruction witnesses require a framed host');
   const { bytes: bytecode, manifest } = artifact;
@@ -1189,7 +1189,7 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
   if (accountingConstraints !== undefined && (!Array.isArray(accountingConstraints) || accountingConstraints.length !== 0)) {
     throw new Error('accounting limits require a host that enforces output admission');
   }
-  const wasm = new Uint8Array(bytes(wasmBytes, 'wasmBytes'));
+  const wasm = replayModule ?? new Uint8Array(bytes(wasmBytes, 'wasmBytes'));
   // Copy caller-owned bytecode before awaiting digest verification (TOCTOU-safe).
   const compiledBytes = new Uint8Array(bytes(bytecode, 'bytes'));
   let bytecodeFormat = compiledBytes.byteLength >= 6
@@ -1302,7 +1302,15 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
   const digest = await sha256(compiledBytes);
   if (digest !== checkedManifest.manifest.bytecodeSha256) throw new Error('bytecode SHA-256 does not match manifest');
 
-  const runtime = rollingOwner ? new FramedGhostFlowRuntime(rollingOwner.wasm) : await instantiateRuntime(wasm);
+  return { wasm, compiledBytes, checkedManifest, options, instantiateRuntime, rollingOwner, bank,
+    hasContext, hasSchedules, hasSolar, temporal, afterEventEpoch };
+}
+
+async function startControlRuntime({ wasm, compiledBytes, checkedManifest, options, instantiateRuntime,
+  rollingOwner, bank, hasContext, hasSchedules, hasSolar, temporal, afterEventEpoch }, replayExports) {
+  const Runtime = instantiateRuntime === FramedGhostFlowRuntime.instantiate ? FramedGhostFlowRuntime : GhostFlowRuntime;
+  const runtime = rollingOwner ? new FramedGhostFlowRuntime(rollingOwner.wasm)
+    : replayExports ? new Runtime(replayExports) : await instantiateRuntime(wasm);
   const sensors = new Map();
   const signals = new Map();
   const afterEvents = new Map();
@@ -1324,16 +1332,18 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
       signals.set(item.name, { item, conditioner: new SignalConditioner(runtime.wasm, { ...sensorConfig(sensor), hysteresis: { onBelow: item.onBelow, offAbove: item.offAbove, initial: item.initial } }) });
     }
     for (const item of checkedManifest.manifest.signals.filter(isAfterEvent)) {
-      const tracker = await AfterEventRuntime.instantiate(wasm, {
+      const binding = {
         windowMs: item.windowMs,
         eventSourceTag: item.event.tag,
         predicateSourceTag: item.predicate.tag,
-      });
+      };
+      const tracker = replayExports ? new AfterEventRuntime(new WebAssembly.Instance(wasm).exports, binding)
+        : await AfterEventRuntime.instantiate(wasm, binding);
       afterEvents.set(item.name, { item, runtime: tracker });
     }
     for (const output of checkedManifest.manifest.outputs) runtime.addCapability('actuator', output.name, output.type === 'Bool' ? 'bool' : output.type === 'Int' ? 'int' : 'number');
-    if (suppliedCapabilities !== undefined) for (const sensor of [...checkedManifest.manifest.sensors, ...(checkedManifest.manifest.sensorInstances ?? [])]) {
-      if (presentSensors.has(sensor.sourceSensor ?? sensor.name)) runtime.addCapability('sensor', sensor.name, sensor.type === 'Bool' ? 'bool' : sensor.type === 'Int' ? 'int' : 'number');
+    if (checkedManifest.presentSensors !== null) for (const sensor of [...checkedManifest.manifest.sensors, ...(checkedManifest.manifest.sensorInstances ?? [])]) {
+      if (checkedManifest.presentSensors.has(sensor.sourceSensor ?? sensor.name)) runtime.addCapability('sensor', sensor.name, sensor.type === 'Bool' ? 'bool' : sensor.type === 'Int' ? 'int' : 'number');
     }
     if (bank) rollingOwner.activateBank(runtime, options.context);
     else if (hasContext) runtime.activateContext(options.context);
@@ -1352,7 +1362,62 @@ async function instantiateControlRuntime(wasmBytes, artifact = {}, options, inst
     hasSolar, hasSchedules, hasContext };
 }
 
+async function instantiateControlRuntime(wasmBytes, artifact, options, instantiateRuntime, supportsSchedules, rollingOwner) {
+  const prepared = await prepareControlRuntime(wasmBytes, artifact, options, instantiateRuntime, supportsSchedules, rollingOwner);
+  return startControlRuntime(prepared);
+}
+
 export class ControlRuntime {
+  // The Rust ABI owns all program and conditioner state on handles. Keep
+  // at most one idle allocator per module, never an activated handle. This
+  // also bounds retention when a session visits many different programs.
+  static #idleReplay = new WeakMap();
+
+  // Repeated virtual scenarios on one source-bound artifact. Validation owns
+  // the copies; the factory accepts no replacement artifact or activation
+  // options. Each start loads and activates a fresh Rust VM and conditioners.
+  static async prepareReplay(module, artifact, options = {}, framed = false) {
+    if (!(module instanceof WebAssembly.Module)) throw new TypeError('compiled WASM module required');
+    if (typeof framed !== 'boolean') throw new TypeError('framed must be Boolean');
+    keys(options, [], ['acceptSettings', 'capabilities', 'temporal', 'schedule', 'solar', 'context', 'afterEvent'], 'replay');
+    if (framed && (artifact.manifest?.objectives?.length ?? 0) > 0) throw new Error('framed native objectives are not supported');
+    const instantiate = framed ? FramedGhostFlowRuntime.instantiate : GhostFlowRuntime.instantiate;
+    const prepared = await prepareControlRuntime(null, artifact, freeze(copy(options)), instantiate, !framed, null, module);
+    const { manifest } = prepared.checkedManifest;
+    const items = Object.freeze([...manifest.sensors, ...(manifest.sensorInstances ?? [])]);
+    return async () => {
+      const pool = ControlRuntime.#idleReplay;
+      const exports = pool.get(module) ?? new WebAssembly.Instance(module).exports;
+      pool.delete(module);
+      const result = await startControlRuntime(prepared, exports);
+      const host = new ControlRuntime(result.runtime, result.checkedManifest, result.sensors, result.signals, result.afterEvents,
+        framed, result.temporalEpoch, result.hasSolar, result.afterEventEpoch, result.hasSchedules, result.hasContext);
+      let disposed = false, failed = false;
+      function live() {
+        if (disposed) throw new Error('ControlRuntime is disposed');
+      }
+      // Do not expose the mutable host, WebAssembly.Memory or raw handles.
+      return {
+        items,
+        sampleIdentity(name) { live(); return host.sensors.get(name).conditioner.sampleIdentity(); },
+        contextSnapshot() { live(); return host.contextSnapshot(); },
+        step(frame) {
+          live();
+          try { return host.step(frame); }
+          catch (error) { failed = true; throw error; }
+        },
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          host.dispose();
+          if (!failed && exports.memory.buffer.byteLength <= 4 * 1024 * 1024 && !pool.has(module)) {
+            pool.set(module, exports);
+          }
+        },
+      };
+    };
+  }
+
   static async instantiate(wasmBytes, artifact = {}, options = {}) {
     const initialized = await instantiateControlRuntime(wasmBytes, artifact, options, GhostFlowRuntime.instantiate, true);
     return new ControlRuntime(initialized.runtime, initialized.checkedManifest, initialized.sensors, initialized.signals,

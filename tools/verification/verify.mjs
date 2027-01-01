@@ -1,15 +1,63 @@
 import { performance } from 'node:perf_hooks';
-import { bounded, capture, digest, fail, list, same, shape, validateProgram } from './common.mjs';
-import { newCache, verificationContext } from './cache.mjs';
+import { isProxy } from 'node:util/types';
+import { bounded, capture, digest, fail, list, same, sha256, shape, snapshot, validateProgram } from './common.mjs';
+import { batchContexts, newCache, verificationContext } from './cache.mjs';
 import { boundaryGrid, maxCases } from './generate.mjs';
-import { bindPlan, ruleVerdict } from './monitor.mjs';
-import { checkScenarioScope, point, validateTape, valueAt } from './observations.mjs';
+import { ruleVerdict } from './monitor.mjs';
+import { point, valueAt } from './observations.mjs';
 import { comparePremises, compareScans, comparisonPlan } from './compare.mjs';
 import { reduceWitness, referenceChecks } from './reduce.mjs';
 
 const format = 'GhostFlow/verification-request-v1';
 const maxScans = 8192;
 const reportBytes = 8 * 1024 * 1024;
+
+// Reports contain only plain data. Copy own properties (including keys like
+// "__proto__") without serializing the report a second time or rounding -0.
+function copyData(value) {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(copyData);
+  const result = { ...value };
+  for (const key in result) {
+    if (Object.hasOwn(result, key) && typeof result[key] === 'object') result[key] = copyData(result[key]);
+  }
+  return result;
+}
+
+// The high-volume parts of an assessment are flat records with a few
+// nested positions. Copy those records directly and keep one copy of a
+// scan's sensor history if trigger and failure name the same scan.
+function copyRule(rule) {
+  const result = { ...rule };
+  result.binding = copyData(rule.binding);
+  result.observations = rule.observations.map(item =>
+    item.source ? { ...item, source: { ...item.source } } : { ...item });
+  if (rule.firstTrigger) result.firstTrigger = { ...rule.firstTrigger };
+  if (rule.shortestTrigger) result.shortestTrigger = { ...rule.shortestTrigger };
+  if (rule.firstViolation) result.firstViolation = copyData(rule.firstViolation);
+  if (rule.firstUnknown) result.firstUnknown = { ...rule.firstUnknown };
+  return result;
+}
+
+function copyReport(report, repeated = false) {
+  if (report.baseline || report.counterexample?.reduction) return copyData(report);
+  const { assessment, counterexample, work, ...fields } = report;
+  const result = copyData(fields);
+  result.assessment = { ...assessment, program: { ...assessment.program }, rules: assessment.rules.map(copyRule) };
+  if (assessment.conflicts) result.assessment.conflicts = copyData(assessment.conflicts);
+  result.work = repeated ? undefined : copyData(work);
+  if (counterexample) {
+    const { replay, observations, ...failure } = counterexample;
+    const sensors = new Map();
+    result.counterexample = { ...copyData(failure), observations: observations.map(row => {
+      if (!sensors.has(row.scanId)) sensors.set(row.scanId, copyData(row.sensor));
+      return { ...row, values: { ...row.values }, sensor: sensors.get(row.scanId),
+        stateBefore: { ...row.stateBefore }, requested: { ...row.requested }, safe: { ...row.safe },
+        faults: copyData(row.faults) };
+    }), replay: copyData(replay) };
+  }
+  return result;
+}
 
 function validate(request) {
   shape(request, 'request', ['format', 'program', 'plan'],
@@ -86,7 +134,7 @@ function record(context, side, trace, caseIndex, scenarioId) {
 }
 
 function summarize(side, incomplete) {
-  const rules = side.totals.map(total => ({ ...total, ...ruleVerdict(total, incomplete) }));
+  const rules = side.totals.map(total => Object.assign(total, ruleVerdict(total, incomplete)));
   const status = rules.some(r => r.status === 'violated') ? 'violated'
     : rules.some(r => r.status === 'unknown') ? 'unknown' : 'satisfied';
   return { program: side.program.identity, rules, status,
@@ -108,13 +156,80 @@ function* cases(request, grid) {
   if (grid) yield* grid.cases();
 }
 
-async function run(request, cache) {
+function repeatedReport(saved) {
+  const report = copyReport(saved, true);
+  const rules = report.assessment.rules;
+  for (const rule of rules) { rule.evaluated = 0; rule.reused = 1; }
+  report.work = {
+    compilation: { evaluated: 0, reused: 1 }, execution: { evaluated: 0, reused: 1 },
+    checks: { evaluated: 0, reused: rules.length }, reasons: { 'identical-history': rules.length },
+    examples: rules.slice(0, 64).map(({ id }) => ({
+      side: 'reference', scenario: report.runs[0].id, id, reason: 'identical-history',
+    })),
+  };
+  return report;
+}
+
+// An object reference is only a hint. Compare the complete data tree with
+// the private validated snapshot; never invoke an accessor twice on a miss.
+// The previous tree bounds recursion. Exotic inputs use canonical capture.
+function matchesSnapshot(input, saved) {
+  if (input === saved) return true;
+  if (!input || !saved || typeof input !== 'object' || typeof saved !== 'object' || isProxy(input)) return false;
+  if (Array.isArray(saved)) {
+    if (!Array.isArray(input) || Object.getPrototypeOf(input) !== Array.prototype ||
+        input.length !== saved.length || Object.hasOwn(input, 'map')) return false;
+    for (let i = saved.length - 1; i >= 0; i--) {
+      const item = Object.getOwnPropertyDescriptor(input, i);
+      if (!item || !matchesSnapshot(item.value, saved[i])) return false;
+    }
+    return true;
+  }
+  if (Array.isArray(input) || Object.getPrototypeOf(input) !== Object.prototype) return false;
+  const keys = Object.keys(input);
+  if (keys.length !== Object.keys(saved).length) return false;
+  for (let i = keys.length - 1; i >= 0; i--) {
+    const key = keys[i];
+    if (!Object.hasOwn(saved, key) ||
+        !matchesSnapshot(Object.getOwnPropertyDescriptor(input, key).value, saved[key])) return false;
+  }
+  return true;
+}
+
+function captureRequest(input, cache) {
+  const prior = cache.reports?.peek(cache.hints.get(input));
+  if (prior && matchesSnapshot(input, prior.request)) {
+    return { input, request: prior.request, requestSha256: prior.report.requestSha256, bytes: prior.requestBytes };
+  }
+  // Once an editable object diverges, don't walk an obsolete snapshot on
+  // every revision. Only a newly retained report can supply a new hint.
+  if (prior) cache.hints.delete(input);
+  const text = snapshot(input);
+  return { input, request: JSON.parse(text), requestSha256: sha256(text), bytes: Buffer.byteLength(text) };
+}
+
+async function run({ input, request, requestSha256, bytes: requestBytes }, cache, batch) {
   validate(request);
   const deadline = request.timeoutMs === undefined ? Infinity : performance.now() + request.timeoutMs;
   const expired = () => performance.now() >= deadline;
-  const context = verificationContext(cache);
+  const context = batch ? batch.next() : verificationContext(cache);
+  if (cache.reports && request.scenarios?.length === 1 && !request.candidate && !request.generate &&
+      !request.shrink && request.timeoutMs === undefined) {
+    const saved = context.recall(requestSha256);
+    if (saved) {
+      const report = repeatedReport(saved.report);
+      if (batch) {
+        // Per-rule evaluated/reused counters swap two one-digit values.
+        // Only `work` can change the length of this single-scenario report.
+        saved.repeatBytes ??= saved.bytes + Buffer.byteLength(JSON.stringify(report.work)) -
+          Buffer.byteLength(JSON.stringify(saved.report.work));
+        batch.bytes += saved.repeatBytes;
+      }
+      return report;
+    }
+  }
   const base = await context.build(request.program);
-  const rules = bindPlan(request.plan, base.compilation);
+  const { rules, planSha256 } = context.bindReference(base, request.plan);
   const baseline = createSide(base, rules, 'reference');
   let candidate, changes = [], preserved;
   const lost = new Map();
@@ -134,19 +249,19 @@ async function run(request, cache) {
   let failure, stop, bytes = 0;
   for (const { scenario, cell } of cases(request, grid)) {
     if (expired()) { stop = 'time-limit'; break; }
-    checkScenarioScope(scenario);
+    const prepared = context.prepareScenario(scenario);
     if (identities.has(scenario.id)) fail('scenario', `duplicate scenario id ${scenario.id}`);
     identities.add(scenario.id);
-    const entry = { id: scenario.id, scenarioSha256: digest(scenario), ...(cell === undefined ? {} :
+    const entry = { id: scenario.id, scenarioSha256: prepared.scenarioSha256, ...(cell === undefined ? {} :
       { cell, values: grid.coverage.axes.map(({ action, field }) => scenario.actions[action][field]) }) };
     let trace, referenceTrace;
     try {
-      const scans = validateTape(scenario, base.compilation.manifest);
-      if (candidate) validateTape(scenario, candidate.program.compilation.manifest);
-      if (coverage.scans + scans > maxScans) { stop = 'scan-limit'; break; }
-      coverage.scans += scans;
-      referenceTrace = await context.execute(base, scenario);
-      trace = candidate ? await context.execute(candidate.program, scenario) : referenceTrace;
+      const left = prepared.bind(base);
+      const right = candidate && prepared.bind(candidate.program);
+      if (coverage.scans + left.count > maxScans) { stop = 'scan-limit'; break; }
+      coverage.scans += left.count;
+      referenceTrace = await left.run();
+      trace = right ? await right.run() : referenceTrace;
     } catch (error) {
       coverage.rejected++;
       if (cell !== undefined) coverage.grid.rejected++;
@@ -184,7 +299,7 @@ async function run(request, cache) {
   const status = assessment.status === 'violated' ? 'violated' :
     review || reference?.status === 'unknown' ? 'unknown' : assessment.status;
   const report = {
-    format: 'GhostFlow/verification-result-v1', requestSha256: digest(request), planSha256: digest(request.plan),
+    format: 'GhostFlow/verification-result-v1', requestSha256, planSha256,
     method: grid ? 'boundary-grid' : 'scenario', scope: 'supplied-virtual-scans', physicalEffects: false,
     engine: context.engine, buildRecord: context.buildRecord, status, outcome: incomplete ? 'incomplete' : 'completed',
     ...(incomplete ? { reason: incomplete } : {}), coverage, runs, assessment,
@@ -200,30 +315,67 @@ async function run(request, cache) {
       ...(reduction ? { reduction } : {}) };
     const replay = { format, program: request.program, plan: request.plan, scenarios: [reduction?.scenario ?? scenario] };
     for (const key of ['candidate', 'candidatePlan', 'allowChanges']) if (key in request) replay[key] = request[key];
+    // For a single, unmodified scenario the replay can be the entire request.
+    // The copied keys are a subset of the validated original's own keys.
+    const unchanged = request.scenarios?.length === 1 && request.scenarios[0] === replay.scenarios[0]
+      && Object.keys(request).length === Object.keys(replay).length;
     report.counterexample.replay = { format: 'GhostFlow/counterexample-v1', request: replay,
       expected: { id: rule.rule.id, ruleSha256: rule.ruleSha256, engine: context.engine,
         program: subject.program.identity,
         ...(candidate ? { baseline: base.identity, baselineChecks: referenceChecks(rules, failure.referenceTrace.scans),
           baselineScanSha256: reduction?.baselineScanSha256 ?? failure.referenceTrace.scanSha256 } : {}),
-        requestSha256: digest(replay), scanSha256: reduction?.scanSha256 ?? trace.scanSha256,
+        requestSha256: unchanged ? requestSha256 : digest(replay), scanSha256: reduction?.scanSha256 ?? trace.scanSha256,
         violation: reduction?.violation ?? violation } };
   }
-  if (stop === 'result-limit' || Buffer.byteLength(JSON.stringify(report)) > reportBytes) {
-    return { format: report.format, requestSha256: report.requestSha256, scope: report.scope,
+  const size = Buffer.byteLength(JSON.stringify(report));
+  if (stop === 'result-limit' || size > reportBytes) {
+    const limited = { format: report.format, requestSha256: report.requestSha256, scope: report.scope,
       method: report.method, physicalEffects: false, status: 'unknown', outcome: 'incomplete',
       reason: 'result-limit', coverage, work: report.work };
+    if (batch) batch.bytes += Buffer.byteLength(JSON.stringify(limited));
+    return limited;
   }
+  if (batch) batch.bytes += size;
+  context.remember(report, size, input, request, requestBytes);
   // Do not let callers mutate a shared cached value.
-  return structuredClone(report);
+  return copyReport(report);
 }
 
 export function createVerificationSession() {
   const cache = newCache();
-  return Object.freeze({ async verify(input) { return run(capture(input), cache); } });
+  return Object.freeze({
+    async verify(input) { return run(captureRequest(input, cache), cache); },
+    async verifyBatch(input) {
+      if (!Array.isArray(input)) fail('batch', 'expected array');
+      // Capture the bound once. A proxy or an element getter can shrink the
+      // array while it is being read; a missing revision must fail the batch.
+      const count = bounded(input.length, 'batch.length', 1, 1024);
+      const captured = [];
+      let bytes = count + 1; // brackets and commas
+      for (let i = 0; i < count; i++) {
+        if (!Object.hasOwn(input, i)) fail('batch', 'sparse array');
+        const item = captureRequest(input[i], cache);
+        bytes += item.bytes;
+        if (bytes > 8 * 1024 * 1024) fail('batch', 'request byte limit exceeded');
+        captured.push(item);
+      }
+      const batch = { next: batchContexts(cache), bytes: 0 };
+      const revisions = [];
+      for (const item of captured) {
+        const report = await run(item, cache, batch);
+        if (batch.bytes > 32 * 1024 * 1024) fail('batch', 'result byte limit exceeded');
+        revisions.push(report);
+      }
+      const status = revisions.some(r => r.status === 'violated') ? 'violated' :
+        revisions.some(r => r.status === 'unknown') ? 'unknown' : 'satisfied';
+      return { format: 'GhostFlow/verification-batch-v1', status, revisions, physicalEffects: false };
+    },
+  });
 }
 
 export async function verifyProgram(input) {
-  return createVerificationSession().verify(input);
+  const cache = newCache({ incremental: false });
+  return run(captureRequest(input, cache), cache);
 }
 
 export async function replayCounterexample(input) {

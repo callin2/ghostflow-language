@@ -5996,13 +5996,13 @@
       "files": {
         "en": {
           "path": "docs/GHOSTVERIFY.md",
-          "sha256": "dd251149d08e8c7d4b97e9abfc96d3f48419a6a12160f3f0350dbe727584d57c"
+          "sha256": "aee3a1bde99505cef38d3eaa6889b87ba7eb1008c96c88f2f5341d677e00b37e"
         },
         "ko": {
           "path": "docs/GHOSTVERIFY.ko.md",
-          "sha256": "9a9fa694885917acf3c510217096e650b452da66cceb0ec7c20198d4ea4a5cab",
+          "sha256": "d1ff827aba72ce23b713e586ad675c8a7346cf1b6d2e14f9249ddab0b907f6aa",
           "from": "en",
-          "sourceSha256": "dd251149d08e8c7d4b97e9abfc96d3f48419a6a12160f3f0350dbe727584d57c"
+          "sourceSha256": "aee3a1bde99505cef38d3eaa6889b87ba7eb1008c96c88f2f5341d677e00b37e"
         }
       }
     },

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createVerificationSession, replayCounterexample, verifyProgram } from './verification/verify.mjs';
 import { recheckProof, proveProgram } from './verification/proof.mjs';
 import { checkModel } from './verification/model.mjs';
-import { list, fail } from './verification/common.mjs';
+import { fail } from './verification/common.mjs';
 
 export { createVerificationSession, verifyProgram, replayCounterexample, checkModel, proveProgram, recheckProof };
 
@@ -47,20 +47,7 @@ async function execute(command, input) {
     case 'model': return checkModel(input);
     case 'prove': return proveProgram(input);
     case 'recheck': return recheckProof(input);
-    case 'batch': {
-      const session = createVerificationSession();
-      const revisions = [];
-      let bytes = 0;
-      for (const request of list(input, 'batch', 1, 1024)) {
-        const report = await session.verify(request);
-        bytes += Buffer.byteLength(JSON.stringify(report));
-        if (bytes > 32 * 1024 * 1024) fail('batch', 'result byte limit exceeded');
-        revisions.push(report);
-      }
-      const status = revisions.some(r => r.status === 'violated') ? 'violated' :
-        revisions.some(r => r.status === 'unknown') ? 'unknown' : 'satisfied';
-      return { format: 'GhostFlow/verification-batch-v1', status, revisions, physicalEffects: false };
-    }
+    case 'batch': return createVerificationSession().verifyBatch(input);
     default: fail('command', 'use --help for available commands');
   }
 }

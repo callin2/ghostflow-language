@@ -11,9 +11,10 @@ export async function compareVm({model, source, samples, outputs, fairness}, gra
   const runtime = loadRuntime();
   const artifact = await compileSource(source, {filename: 'model.ghost.md'});
   assertControl(artifact);
+  const start = await ControlRuntime.prepareReplay(await runtime.module(), artifact);
   const mismatches = [], trials = [], witnesses = [];
   async function replay(path, probe) {
-    const host = await ControlRuntime.instantiate(runtime.bytes, artifact);
+    const host = await start();
     try {
       for (const [index, edge] of path.entries()) {
         const nowMs = index * 1000;

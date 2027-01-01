@@ -1,22 +1,27 @@
 import { readScanField } from '../scan-observations.mjs';
-import { runSensorScenario } from '../scenario-sensors.mjs';
 import { validateScenario } from '../ghostsim.mjs';
 import { extractLiterate } from '../literate.mjs';
 import { parseControl } from '../control.mjs';
-import { digest, fail, same } from './common.mjs';
+import { fail } from './common.mjs';
+
+function sameSample(identity, sample) {
+  return sample != null && identity.epoch === sample.epoch && identity.id === sample.id
+    && identity.timestampMs === sample.timestampMs;
+}
 
 // A submitted sample may be a duplicate or rejected. Use the committed
 // conditioner identity, never just the last action carrying this sensor name.
 function readings({ runtime, sensors, submitted, index }, origins, pending) {
   const fields = [];
-  for (const [name, { item, conditioner }] of runtime.sensors) {
+  for (const item of runtime.items) {
+    const { name } = item;
     const source = item.sourceSensor ?? name;
-    const identity = conditioner.sampleIdentity();
+    const identity = runtime.sampleIdentity(name);
     const offer = Object.hasOwn(submitted, source) ? submitted[source] : null;
     const previous = origins.get(name);
-    const observed = identity !== null && !same(identity, previous?.identity ?? null);
+    const observed = identity !== null && !sameSample(identity, previous?.identity);
     if (observed) {
-      if (!offer || !same(identity, { epoch: offer.epoch, id: offer.id, timestampMs: offer.timestampMs })) {
+      if (!sameSample(identity, offer)) {
         fail(`sensor.${name}`, 'accepted sample has no matching source');
       }
       origins.set(name, { identity, source, sampleQuality: offer.quality,
@@ -37,27 +42,27 @@ function readings({ runtime, sensors, submitted, index }, origins, pending) {
   return Object.fromEntries(fields);
 }
 
-export function checkScenarioScope(scenario) {
+export function checkScenarioScope(scenario, text = JSON.stringify(scenario)) {
   if (!scenario || scenario.plant !== undefined || scenario.accounting !== undefined) {
     fail('scenario', 'requires an open-loop sensor scenario without accounting');
   }
-  if (Buffer.byteLength(JSON.stringify(scenario)) > 256 * 1024) fail('scenario', 'byte limit exceeded');
+  if (Buffer.byteLength(text) > 256 * 1024) fail('scenario', 'byte limit exceeded');
 }
 
 export function validateTape(scenario, manifest) {
   const count = validateScenario(scenario, manifest);
-  if (scenario.actions.at(-1).kind !== 'scan') fail('actions', 'unconsumed input after final scan');
+  requireFinalScan(scenario);
   return count;
 }
 
-export async function observeScenario(wasm, compilation, scenario) {
-  checkScenarioScope(scenario);
-  const { bytes, manifest, sourceDocument, sourceClosure } = compilation;
-  const artifact = { bytes, manifest, sourceDocument, ...(sourceClosure ? { sourceClosure } : {}) };
+export function requireFinalScan(scenario) {
+  if (scenario.actions.at(-1).kind !== 'scan') fail('actions', 'unconsumed input after final scan');
+}
+
+export async function observeScenario(replay, runId, scenario) {
   const scans = [], origins = new Map(), pending = new Map();
   let cursor = 0;
-  const runId = `run-${digest({ scenario, manifest })}`;
-  await runSensorScenario(wasm, artifact, scenario, (row, context) => {
+  await replay((row, context) => {
     for (; cursor < context.index; cursor++) {
       const action = scenario.actions[cursor];
       if (action.kind === 'sample') pending.set(action.name, cursor);
@@ -108,12 +113,15 @@ export function fieldCatalog(compilation) {
   return fields;
 }
 
-export function valueAt(row, path) {
+export function observationReader(path) {
   const [field, name, key] = path.split('.');
-  if (field === 'scan') return name === 'index' ? row.scanId : row.logicalTimeMs;
-  if (field === 'sensor') return row.sensor?.[name]?.[key];
-  if (field === 'faults') return Array.isArray(row.faults) ? row.faults.length : undefined;
-  return readScanField(row, { field, name });
+  if (field === 'scan') return name === 'index' ? row => row.scanId : row => row.logicalTimeMs;
+  if (field === 'sensor') return row => row.sensor?.[name]?.[key];
+  if (field === 'faults') return row => Array.isArray(row.faults) ? row.faults.length : undefined;
+  const selector = { field, name };
+  return row => readScanField(row, selector);
 }
+
+export const valueAt = (row, path) => observationReader(path)(row);
 
 export const point = ({ scanId, logicalTimeMs, actionIndex }) => ({ scanId, logicalTimeMs, actionIndex });

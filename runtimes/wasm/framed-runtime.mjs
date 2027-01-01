@@ -28,9 +28,8 @@ const requiredFunctions = Object.freeze([
 
 function exactObject(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${label} must be an object`);
-  const actual = Object.keys(value).sort();
-  const expected = [...keys].sort();
-  if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) throw new TypeError(`${label} has unknown or missing fields`);
+  const actual = Object.keys(value);
+  if (actual.length !== keys.length || actual.some(key => !keys.includes(key))) throw new TypeError(`${label} has unknown or missing fields`);
 }
 
 function wellFormed(value) {
@@ -45,10 +44,17 @@ function wellFormed(value) {
   return true;
 }
 
+// Frame names recur on every scan. Only these private encodings are reused;
+// packets and values are captured and range-checked on every dispatch.
+const identifiers = new Map();
 function identifier(value, label) {
+  const cached = identifiers.get(value);
+  if (cached) return cached;
   if (typeof value !== 'string' || value.length > MAX_NAME_BYTES || !wellFormed(value)) throw new TypeError(`${label} must be well-formed text within ${MAX_NAME_BYTES} UTF-16 code units`);
   const bytes = encoder.encode(value);
   if (!bytes.length || bytes.length > MAX_NAME_BYTES) throw new RangeError(`${label} must contain 1..=${MAX_NAME_BYTES} UTF-8 bytes`);
+  if (identifiers.size >= 1024) identifiers.clear();
+  identifiers.set(value, bytes);
   return bytes;
 }
 

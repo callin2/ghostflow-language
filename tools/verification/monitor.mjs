@@ -1,6 +1,6 @@
 import { intentConditionDigest, intentInterpretationDigest } from '../intent-evidence.mjs';
 import { bounded, digest, fail, hash, id, list, shape } from './common.mjs';
-import { fieldCatalog, point, valueAt } from './observations.mjs';
+import { fieldCatalog, observationReader, point } from './observations.mjs';
 
 const operators = new Map([
   ['eq', (a, b) => a === b], ['ne', (a, b) => a !== b],
@@ -28,8 +28,9 @@ function atom(expr, at, fields, reads) {
     fail(at, `expected ${type} scalar`);
   }
   const compare = operators.get(op);
+  const read = observationReader(expr.field);
   return row => {
-    const value = valueAt(row, expr.field);
+    const value = read(row);
     if (typeof value !== typeof expected || (type === 'Quality' && !qualities.includes(value))
       || (typeof value === 'number' && !Number.isFinite(value))) return null;
     return compare(value, expected);

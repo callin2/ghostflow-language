@@ -1,16 +1,20 @@
-import { createHash } from 'node:crypto';
+import { hash as cryptoHash } from 'node:crypto';
 import { canonicalJson } from '../canonical-json.mjs';
 
-export const sha256 = data => createHash('sha256').update(data).digest('hex');
+export const sha256 = data => cryptoHash('sha256', data, 'hex');
 export const digest = value => sha256(canonicalJson(value));
 export const same = (a, b) => canonicalJson(a) === canonicalJson(b);
 export const fail = (at, message) => { throw new TypeError(`${at}: ${message}`); };
 
 // Snapshot untrusted JSON once, before awaiting compilation or verification.
-export function capture(input, bytes = 4 * 1024 * 1024, depthLimit = 32) {
+export function snapshot(input, bytes = 4 * 1024 * 1024, depthLimit = 32) {
   const text = canonicalJson(input, { depthLimit, rejectSparseArrays: true, rejectUnsafeIntegers: true });
   if (Buffer.byteLength(text) > bytes) fail('request', 'byte limit exceeded');
-  return JSON.parse(text);
+  return text;
+}
+
+export function capture(input, bytes, depthLimit) {
+  return JSON.parse(snapshot(input, bytes, depthLimit));
 }
 
 export function shape(object, at, required, optional = []) {

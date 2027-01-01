@@ -218,12 +218,33 @@ source, manifest, import closure and entire scenario. The standalone path
 checks the completed build record and WASM digest. During `npm test`,
 `buildRecord.identityScope` identifies the verification run separately.
 
+Each `verify` or `verifyBatch` call rereads the build record and compares all
+WASM bytes, including the end of the file. `await session.verifyBatch(requests)`
+captures 1–1,024 requests (8 MiB total) and one engine before the first await.
+The CLI `batch` command uses the same operation. It checks revisions in order
+and limits their combined results to 32 MiB. A concurrent rebuild can affect
+the next call. Identical bytes can share a compiled module. For a given
+program, the verifier retains the last validated activation profile. Each
+scenario, reduction attempt and model path starts with a new Rust VM handle,
+conditioners and scan history. After disposal, at most one idle WASM instance
+of up to 4 MiB is kept per compiled module. A new replay always loads and
+activates its own program. Concurrent replays use separate instances.
+A failed VM step discards the instance on disposal.
+
 Changed inputs run through the VM before rule reuse. Each decision key covers
 the rule and its complete observed columns, time, order and engine. An unchanged
-last value is insufficient. Source locations and change approvals are rebound.
+last value is insufficient. Reference bindings can be reused for the same
+submission and plan. Candidate bindings and change approvals are resolved anew.
 Unknown results are reevaluated. `work` separates compilation, execution and
 rule counts. `reasons` and up to 64 `examples` explain matches and differences
-against earlier observations. These diagnostics never decide reuse.
+against earlier observations. These diagnostics never authorize a verdict.
+
+For an identical single scenario a session can also reuse the assembled report
+while its build, plan, trace, decisions and diagnostic entries are current
+(at most 32 reports and a 4 MiB budget). This excludes comparisons, generation,
+reduction, deadlines, incomplete cases and unknown verdicts. Editing a returned
+report cannot change the next result. `verifyProgram` starts with empty
+verification caches.
 
 Run `node tools/verification/benchmark.mjs` to compare 1,000 distinct source
 revisions with fresh runs, including the first failure and unknown reasons.
