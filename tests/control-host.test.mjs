@@ -19,6 +19,43 @@ const good = (nowMs, values) => Object.fromEntries(Object.entries(values).map(([
 const wasmPath = new URL('../target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm', import.meta.url);
 const wasmBytes = fs.readFileSync(wasmPath);
 
+test('a prepared GFB30 replay starts with clean context, sample identity and frame position', async t => {
+  const artifact = await compileSource(`<!-- ghostflow:gfb30 -->
+# Replay context
+
+\`\`\`ghost
+control ReplayContext {
+  config enabled: Bool = true;
+  input request: Bool;
+  output lamp: Bool;
+  lamp <- (request |> recover(false)) && (enabled |> recover(false));
+}
+\`\`\`
+`, { filename: 'replay-context.ghost.md' });
+  const context = { bootEpoch: 1, terminalCapacity: 8, bindings: [] };
+  const start = await ControlRuntime.prepareReplay(await WebAssembly.compile(wasmBytes), artifact,
+    { acceptSettings: true, context }, true);
+  const first = await start();
+  t.after(() => first.dispose());
+  const frame = { nowMs: 1, contextFacts: { clock: { monotonicMs: 1, bootEpoch: 1, wallMs: 1,
+    uncertaintyMs: 0, trusted: true, unknownReason: null, sourceRevision: 'test-v1' },
+    natural: [], schedules: [], settings: null } };
+  const snapshot = first.contextSnapshot();
+  assert.equal(snapshot.state.settings[0].defaultValue, true);
+  const outcome = first.step({ ...frame, samples: good(1, { request: true }) });
+  assert.equal(outcome.vm.safe.lamp, true);
+  assert.deepEqual(first.sampleIdentity('request'), { epoch: 1, id: 2, timestampMs: 1 });
+  first.dispose();
+  assert.throws(() => first.contextSnapshot(), /disposed/);
+  const second = await start();
+  t.after(() => second.dispose());
+  assert.deepEqual(second.contextSnapshot(), snapshot);
+  assert.equal(second.sampleIdentity('request'), null);
+  const fresh = second.step(frame);
+  assert.equal(fresh.frame.scanId, 0);
+  assert.equal(fresh.vm.safe.lamp, false);
+});
+
 test('public control hosts refuse rolling limits without an output admission owner', async () => {
   for (const configuration of ['config marker: Bool = true;', '']) {
     const artifact = await compileSource(`control Water {
