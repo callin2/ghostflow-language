@@ -8,10 +8,29 @@ import { SoftwareInputProducer } from './software-input-producer.mjs';
 
 export const scenarioWasm = new URL('../target/wasm32-unknown-unknown/release/ghostflow_wasm.wasm', import.meta.url);
 
+export function runSensorScenario(wasm, artifact, scenario, observe) {
+  return runScenario(artifact.manifest, scenario, observe, (legacy, options) => {
+    const instantiate = legacy ? ControlRuntime.instantiate : ControlRuntime.instantiateFramed;
+    return instantiate.call(ControlRuntime, wasm, artifact, options);
+  });
+}
+
+// A verifier owns the compiled artifact and captured JSON for the duration
+// of its session. Keep only the last activation per program and engine.
+export function createSensorReplay(module, artifact) {
+  let previous;
+  return (scenario, observe) => runScenario(artifact.manifest, scenario, observe, async (legacy, options) => {
+    const key = JSON.stringify([legacy, options]);
+    if (previous?.key === key) return previous.start();
+    const start = await ControlRuntime.prepareReplay(await module(), artifact, options, !legacy);
+    previous = { key, start };
+    return start();
+  });
+}
+
 // The CLI and the verifier use the same activation, input producer and commit
 // sequence. Observe a completed step while its conditioners are still alive.
-export async function runSensorScenario(wasm, artifact, scenario, observe) {
-  const { manifest } = artifact;
+async function runScenario(manifest, scenario, observe, start) {
   validateScenario(scenario, manifest);
   const certified = manifest.signals?.some(signal => signal.kind === 'true-for');
   const hasAfterEvent = manifest.signals?.some(signal => signal.kind === 'after-event');
@@ -23,8 +42,7 @@ export async function runSensorScenario(wasm, artifact, scenario, observe) {
   try {
     const legacy = manifest.format === UNIFIED_FORMAT ? selectControlRuntimeEntry(manifest) === 'legacy'
       : certified || hasAfterEvent || hasSolar || hasDaily || hasContext || hasObjective;
-    const instantiate = legacy ? ControlRuntime.instantiate : ControlRuntime.instantiateFramed;
-    runtime = await instantiate.call(ControlRuntime, wasm, artifact, {
+    runtime = await start(legacy, {
       acceptSettings: true,
       ...(scenario.temporal === undefined ? {} : { temporal: scenario.temporal }),
       ...(scenario.afterEvent === undefined ? {} : { afterEvent: scenario.afterEvent }),
