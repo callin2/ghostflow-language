@@ -38,13 +38,24 @@ function repository(t) {
   return { cwd, git, write, commit, indexFile, treeFile, commitTree, commitIndex, base, classify };
 }
 
-test('ordinary docs additions, edits, deletions and allowlisted renames use docs', t => {
+test('ordinary edits use docs; additions, deletions and even allowlisted renames require full', t => {
   const r = repository(t);
-  r.write('README.md', 'changed'); r.write('docs/assets/readme-hero.svg');
+  r.write('README.md', 'changed');
   let head = r.commit(); assert.equal(r.classify(r.base, head), 'docs');
+  r.write('docs/assets/readme-hero.svg');
+  const added = r.commit(); assert.equal(r.classify(head, added), 'full');
   r.git('mv', 'README.md', 'README.ko.md');
-  const renamed = r.commit(); assert.equal(r.classify(head, renamed), 'docs');
-  r.git('rm', 'README.ko.md'); head = r.commit(); assert.equal(r.classify(renamed, head), 'docs');
+  const renamed = r.commit(); assert.equal(r.classify(added, renamed), 'full');
+  r.git('rm', 'README.ko.md'); head = r.commit(); assert.equal(r.classify(renamed, head), 'full');
+});
+
+test('verification guides and routing inputs require full for PR and push, even without mixed edits', t => {
+  const r = repository(t);
+  for (const name of ['VERIFICATION.md', 'VERIFICATION.ko.md', 'VERIFICATION.es.md', 'VERIFICATION.zh.md', 'VERIFICATION.ja.md'].map(n => `docs/${n}`).concat(['tools/ci-verification-routing.mjs', 'tools/verification-sources.mjs', '.github/workflows/verified-wasm.yml'])) {
+    r.write(name); const before = r.commit();
+    r.write(name, 'changed'); const after = r.commit();
+    for (const event of ['pull_request', 'push']) assert.equal(r.classify(before, after, event), 'full', name);
+  }
 });
 
 test('mixed, executable markdown, policy, unknown paths and both rename directions use full', t => {
@@ -98,6 +109,21 @@ test('PR compares merge-base; push compares exact before; manual and unresolved 
   assert.equal(r.classify(unrelated, head, 'pull_request'), 'full');
 });
 
+test('a PR with two merge bases requires full verification even for README edits', t => {
+  const r = repository(t);
+  const commit = (text, ...parents) => {
+    r.indexFile('README.md', text);
+    return r.git('commit-tree', r.git('write-tree'), ...parents.flatMap(p => ['-p', p]), '-m', text);
+  };
+  const left = commit('left', r.base);
+  const right = commit('right', r.base);
+  const base = commit('base', left, right);
+  const head = commit('head', right, left);
+  assert.equal(r.git('merge-base', '--all', base, head).split('\n').length, 2);
+  assert.equal(r.classify(base, head, 'pull_request'), 'full');
+  assert.equal(r.classify(base, head, 'push'), 'docs');
+});
+
 const entry = (document = 'README.md', languages = ['en', 'ko']) => ({ document, baseLanguage: 'en', canonical: 'en', files: Object.fromEntries(languages.map(language => [language, language === 'en'
   ? { path: document, sha256: 'a'.repeat(64) }
   : { path: document.replace(/\.md$/, `.${language}.md`), sha256: 'b'.repeat(64), from: 'en', sourceSha256: 'a'.repeat(64) }])) });
@@ -124,10 +150,13 @@ test('translation metadata allows only ordinary document hashes/languages/additi
   assert.equal(r.classify(r.base, r.git('rev-parse', 'HEAD')), 'full');
 });
 
-test('translated ordinary documents in new languages route to docs', t => {
+test('translations qualify for docs only when editing existing files', t => {
   const r = repository(t);
   r.write('README.zh.md'); r.write('docs/DOCUMENTATION.ja.md');
-  assert.equal(r.classify(r.base, r.commit()), 'docs');
+  const added = r.commit();
+  assert.equal(r.classify(r.base, added), 'full');
+  r.write('README.zh.md', 'translation'); r.write('docs/DOCUMENTATION.ja.md', 'translation');
+  assert.equal(r.classify(added, r.commit()), 'docs');
 });
 
 test('final gate requires successful classifier and selected lane; skipped other lane is expected', () => {
