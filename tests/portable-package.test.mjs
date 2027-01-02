@@ -105,6 +105,29 @@ test('GFB30 source-only issuance preserves the submitted lamp and rejects compil
   await assert.rejects(buildPortablePackage(compiled, target, options), {code:'invalid-source'});
 });
 
+test('fresh packaging with compact hardware bindings requires the pinned profile on both passes', async () => {
+  const source = ['---', 'profile: test-board@1', 'bindings:', '  lamp: board.RO1', '---',
+    '<!-- ghostflow:gfb30 -->', '```ghost', 'control Lighting { output lamp: Bool; lamp <- false; }', '```', ''].join('\n');
+  const definition = { kind:'board', connections:{}, defaults:{}, channels:{RO1:{role:'output', type:'Bool'}} };
+  const profile = {ref:'test-board@1', definition, sha256:await digestHex(encoder.encode(canonicalJson(definition)))};
+  const key = await currentKeyPromise;
+  const options = {filename:'profile.ghost.md', signers:[{keyId:key.keyId, privateKey:key.privateKey}]};
+  const target = {...identity, runtimeAbi:'GhostFlow/unified-scan-v1', requiredCapabilities:[{kind:'actuator',name:'lamp',type:'bool'}]};
+  const hardwareProfiles = [profile];
+  const admitted = await compileSource(source, {...options, hardwareProfiles});
+  await assert.rejects(buildPortablePackage(source, target, options), /supply hardwareProfiles/);
+  await assert.rejects(buildPortablePackage(source, target, {...options, hardwareProfiles:[{...profile, sha256:'0'.repeat(64)}]}), /digest|SHA-256/);
+  const issued = await buildPortablePackage(source, manifest => {
+    assert.deepEqual(manifest, admitted.manifest);
+    return target;
+  }, {...options, hardwareProfiles});
+  const verify = {...verifierOptions(key), availableCapabilities:target.requiredCapabilities};
+  await assert.rejects(verifyPortablePackage(issued, verify), {code:'source-map-mismatch'});
+  const reopened = await verifyPortablePackage(issued, {...verify, hardwareProfiles});
+  assert.equal(reopened.source.text, source);
+  assert.deepEqual(Buffer.from(reopened.bytecode.copy()), Buffer.from(admitted.bytes));
+});
+
 test('a signed package reopens a canonical UTF-8 source with its leading BOM intact', async () => {
   const { compilation, current, packageValue } = await fixture({ prefix: '\ufeff' });
   assert.equal(compilation.sourceDocument.text.codePointAt(0), 0xfeff);
