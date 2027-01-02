@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { encode } from '@toon-format/toon';
-import { runScenario } from './ghostsim.mjs';
+import { runScenario, validateScenario } from './ghostsim.mjs';
 import { createLiveSession } from './ghostsim-live.mjs';
 import { LIVE_HISTORY_LIMIT, renderLivePanel } from './ghostsim-tui.mjs';
 import { jsonSha256 } from './integration-contract.mjs';
@@ -199,18 +199,13 @@ export async function runConsole(args, commands, { panelOutput = process.stderr,
     const committedActions = scenario.actions.length;
     if (action) scenario.actions.push(action);
     scenario.actions.push({ kind: 'scan', atMs: time });
-    let run;
     try {
-      fs.writeFileSync(scenarioPath, encode(scenario) + '\n');
-      run = runScenario(options.artifact, scenarioPath, { format: 'json' });
+      validateScenario(scenario, manifest);
     } catch (error) {
       scenario.actions.length = committedActions;
       throw error;
     }
-    result = JSON.parse(run.encoded);
     atMs = time;
-    panelOutput.write(panel(profile, bound, result.scans.at(-1), result));
-    return run.success;
   }
   try {
     let failure;
@@ -228,17 +223,40 @@ export async function runConsole(args, commands, { panelOutput = process.stderr,
           const value = !values.get(port);
           const key = keyBindings.find(item => item.input === port)?.key;
           const action = key ? { kind: 'key', key, event: value ? 'down' : 'up' } : { kind: 'input', name: port, type: 'Bool', value };
-          const success = scan(action);
+          scan(action);
           values.set(port, value);
-          if (!success) break;
         } else if (/^scan\s+\d+$/u.test(command)) {
           const time = Number(command.slice(5).trim());
           if (!Number.isSafeInteger(time) || time < atMs) throw new Error('scan time must be a nondecreasing safe integer');
-          if (!scan(null, time)) break;
+          scan(null, time);
         } else throw new Error(`unknown command ${command}`);
       }
-      if (!result) scan();
+      if (!scenario.actions.length) scan();
     } catch (error) { failure = error; }
+    // A piped replay is bounded. Run the accepted prefix once so every scan
+    // shares one runtime and one settings/schedule history, like live mode.
+    let recording;
+    if (scenario.actions.length) {
+      recording = encode(scenario) + '\n';
+      fs.writeFileSync(scenarioPath, recording);
+      const run = runScenario(options.artifact, scenarioPath, { format: 'json' });
+      result = JSON.parse(run.encoded);
+      for (const row of result.scans) panelOutput.write(panel(profile, bound, row, { outcome: 'completed' }));
+      if (!run.success) {
+        // A runtime fault precedes any later command error. Keep the failing
+        // scan for replay, excluding commands that the runner never reached.
+        failure = undefined;
+        if (result.outcome === 'runtime-error') {
+          const end = scenario.actions.findIndex((a, i) => i >= result.error.actionIndex && a.kind === 'scan');
+          if (end >= 0 && end + 1 < scenario.actions.length) {
+            scenario.actions.length = end + 1;
+            recording = encode(scenario) + '\n';
+            result.scenario.sha256 = createHash('sha256').update(recording).digest('hex');
+          }
+        }
+        panelOutput.write(panel(profile, bound, result.scans.at(-1), result));
+      }
+    }
     if (failure) {
       result = {
         ...(result ?? {
@@ -249,8 +267,8 @@ export async function runConsole(args, commands, { panelOutput = process.stderr,
       };
       panelOutput.write(panel(profile, bound, result.scans.at(-1), result));
     }
-    if (options.record && scenario.actions.some(action => action.kind === 'scan')) {
-      fs.writeFileSync(options.record, encode(scenario) + '\n');
+    if (options.record && result.scans.length) {
+      fs.writeFileSync(options.record, recording);
     }
     result.console = consoleIdentity;
     resultOutput.write(options.format === 'json' ? JSON.stringify(result) + '\n' : encode(result) + '\n');

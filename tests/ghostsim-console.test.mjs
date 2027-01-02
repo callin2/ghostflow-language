@@ -396,10 +396,35 @@ test('rejected command preserves committed scans and records their exact replay'
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
+test('piped replay stops at the first runtime error and reports completed scans separately', async () => {
+  const { directory, artifact, record } = await fixture(`control Division {
+    input DI1: Bool;
+    let stop = DI1 |> recover(false);
+    let divisor = if stop then 0.0 else 1.0;
+    output RO1: Bool;
+    RO1 <- 1.0 / divisor > 0.0;
+  }`);
+  try {
+    const child = run(artifact, ['scan 0', '1', 'scan 2', '1', 'exit'], ['--record', record, '--format', 'json']);
+    assert.equal(child.status, 1, child.stderr);
+    const result = JSON.parse(child.stdout);
+    assert.equal(result.outcome, 'runtime-error');
+    assert.match(result.error.message, /division by zero/);
+    assert.equal(result.scans.length, 1);
+    const recorded = decode(fs.readFileSync(record, 'utf8'), { strict: true });
+    assert.deepEqual(recorded.actions.map(a => a.kind), ['scan', 'key', 'scan']);
+    const replay = JSON.parse(runScenario(artifact, record, { format: 'json' }).encoded);
+    assert.deepEqual(result.scenario, replay.scenario);
+    assert.deepEqual(result.scans, replay.scans);
+    assert.deepEqual(result.error, replay.error);
+    assert.deepEqual([...child.stderr.matchAll(/status: ([\w-]+)/g)].map(m => m[1]), ['completed', 'runtime-error']);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
 test('scan budget rejects the attempted scan while retaining a replayable 256-scan prefix', { timeout: 120000 }, async () => {
   const { directory, artifact, record } = await fixture('control Demo { input DI1: Bool; output RO1: Bool; RO1 <- DI1 |> recover(false); }');
   try {
-    // Prefix replay is quadratic; this bounded infrastructure timeout leaves the 256-scan guard unchanged.
+    // The attempted 257th scan must never be sent to the runner or recorded.
     const child = run(artifact, Array.from({ length: 257 }, () => 'scan 0'), ['--record', record, '--format', 'json'], 90000);
     assert.equal(child.status, 1, child.stderr);
     const result = JSON.parse(child.stdout);
