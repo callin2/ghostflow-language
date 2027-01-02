@@ -59,7 +59,7 @@ export function classifyChanges({ cwd, eventName, event, sha }) {
     else return 'full';
     if (!SHA.test(before) || !SHA.test(after)) return 'full';
     for (const commit of [before, after]) git('cat-file', '-e', `${commit}^{commit}`);
-    if (eventName === 'pull_request') before = git('merge-base', before, after).trim();
+    if (eventName === 'pull_request') before = git('merge-base', '--all', before, after).trim();
     if (!SHA.test(before)) return 'full';
     const raw = git('diff', '--raw', '-z', '--no-renames', before, after, '--');
     if (!raw) return 'full';
@@ -68,7 +68,9 @@ export function classifyChanges({ cwd, eventName, event, sha }) {
     let manifestChanged = false;
     for (let at = 0; at < fields.length; at += 2) {
       const header = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ [AMD]$/.exec(fields[at]);
-      if (!header || !header.slice(1).every(mode => mode === '100644' || mode === '000000')) return 'full';
+      // With --no-renames a move includes a deletion. A missing old path
+      // cannot establish that this was an edit of an approved regular file.
+      if (!header || !header.slice(1).every(mode => mode === '100644')) return 'full';
       const filename = fields[at + 1];
       if (filename === MANIFEST) manifestChanged = true;
       else if (!DOC_PATHS.has(filename)) return 'full';

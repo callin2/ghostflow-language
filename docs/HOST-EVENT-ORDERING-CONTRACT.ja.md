@@ -36,6 +36,9 @@
 - [Reference 4.7](reference/04-sensors-constraints-control.ja.md#47-requestedsafeappliedconfirmed) は、requested、safe、applied、confirmed の各証拠を区別します。
 - [Reference 5.3](reference/05-settings-and-observation.ja.md) と[インタラクションストリームの設計](INTERACTION-STREAM-CONTRACT.ja.md)は、完了したスナップショットを、順序付きのイベントやコマンド結果から区別します。
 
+[フレーム付きスキャン ABI](SCAN-FRAME-WASM.ja.md#単一スキャン) は、1 スキャンにつき完全な入力スナップショットを 1 つ受け取ります。成功したスキャンでは状態と要求・安全意図がまとめて確定しますが、どちらの意図も出力が適用または確認された証拠ではありません（上記 §4.7 を参照）。
+[観測のバッチ公開](OBSERVATION-EVENT-HISTORY.ja.md) は、**完了した**スキャンとともにプロデューサーが明示的に渡したイベントを保持します。[識別付き `after_event` ABI](AFTER-EVENT-WASM-ABI.ja.md#制御とシミュレータの統合) はバインド済みサイトの時間的証拠をステージします。どちらも、汎用 IRQ キューや本書で説明する入口バッチ配信を実装していません。
+
 現時点で存在するもの：
 
 - `runtimes/wasm/framed-runtime.mjs` は、同期ディスパッチの前に、型付きの完全なフレームを取り込みます。

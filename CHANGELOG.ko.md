@@ -3,6 +3,16 @@
 
 # 변경 기록
 
+## 2027-01-02 — GFB30 패키지의 간단한 하드웨어 프로필 선언
+
+[하드웨어 프로필 선언](docs/reference/01-source-and-syntax.md) 관련 오류를 수정했다
+([#555](https://github.com/callin2/ghostflow-language/issues/555)).
+`buildPortablePackage(source, target, { filename, signers, hardwareProfiles })`가
+지정한 프로필을 컴파일러에 전달한다. 이전에는 프로필을 제공해도 누락 오류가 발생했다.
+패키지를 다시 열 때도 같은 프로필을 지정한다. `tests/portable-package.test.mjs`에서
+원문과 바이트코드가 유지되고 프로필 누락과 불일치가 거부되는지 확인한다.
+패키지 형식은 그대로다.
+
 ## GFB30 선택 센서에 따른 전략 선택
 
 기본 GFB30 제어 프로그램은 시작할 때 설치된 장치에 맞는 전략을 선택한다. 선택 센서가 없으면 기본 전략을 쓸 수 있다. 센서가 설치됐지만 값이 아직 없거나 잘못된 경우에는 전략을 바꾸지 않는다. 확장 실행 기능과 여러 전략을 함께 쓰는 조합은 여전히 지원하지 않는다.

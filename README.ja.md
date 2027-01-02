@@ -102,7 +102,8 @@ flowchart TB
 
 | モジュール | 所有するもの |
 | --- | --- |
-| API | LLMによる作成、設置コンテキスト、ソースの保存、デプロイのオーケストレーション |
+| Authoring | `.ghost.md`の作成と修正 |
+| API | LLMへのリクエスト、設置コンテキスト、ソースの保存、デプロイのオーケストレーション |
 | フロントエンド | 操作と可視化 |
 | Deviceファームウェア | ボードのマッピングと物理I/O |
 
@@ -112,12 +113,13 @@ flowchart TB
 
 **Node.js 22以上**、npm、そしてCargoがlockfile v4をサポートしているRustツールチェーンが必要です。チュートリアルはmacOSまたはLinuxで動きます。セットアップ中に依存関係がダウンロードされることがあります。
 
-依存関係をインストールし、ホストの完全な検証を実行します。
+コンパイラだけを確認する場合は、`npm ci --ignore-scripts`の後に`npm run test:compiler`を実行します。`npm test`と`npm run test:node`はいずれもPython 3とGitを使ってオンラインで共有ビルド番号を取得します。発行が許可されている場合のみ実行してください。Cargoのオフライン検証の前に依存関係を取得します。
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -143,7 +145,7 @@ npm run tutorial
 | [Language Reference](docs/LANGUAGE-REFERENCE.ja.md) | 設計思想、構文、意味論、機能の根拠 |
 | [チュートリアル](docs/TUTORIAL.ja.md) · [正本の例](examples/) | 読んで実行できる制御ルール |
 | [コーディングFAQ](docs/language_faq.ja.md) | タスク別のプログラミングガイド |
-| [リファレンス機能ステータス](docs/REFERENCE-FEATURE-STATUS.ja.md) | 現在の成熟度、所有範囲、実行可能な証拠 |
+| [リファレンス機能ステータス](docs/REFERENCE-FEATURE-STATUS.md) | 現在の成熟度、所有範囲、実行可能な証拠 |
 | [English / 한국어 ドキュメント](docs/DOCUMENTATION.ja.md) | 2言語のドキュメントカタログ |
 
 ## 現在の範囲とコントリビューション
@@ -158,8 +160,8 @@ GhostFlowは**1.0以前**です。Language Referenceは、実装済みの意味�
 - **コンパイラのエントリポイント。** `tools/browser-toolchain.mjs`は、Node I/Oなしでブラウザとワーカーにコンパイラを公開します。`tools/toolchain.mjs`は、同じコンパイラをNodeの成果物I/O用にラップします。どちらも、完全な正本の`.ghost.md`ドキュメントと、不変のソース識別情報を受け取ります。
 - **パッケージ。** `tools/portable-package.mjs`は署名付きパッケージを生成します。パッケージは、ソース、GFB、マニフェスト、ソースマップ、ホスト互換性の識別情報を保持します。ブラウザとDeviceの利用者は、同じ検証契約を共有します。[Portable GFB package v1](docs/PORTABLE-PACKAGE.ja.md)を参照してください。
 - **ランタイム。** `crates/ghostflow-core`は、実行、信号、ステーションの調停を所有します。`runtimes/wasm`と`runtimes/node/ledger.mjs`はリファレンスホストアダプタです。生成された成果物は投影です。`.ghost.md`ドキュメントの隣にある過去の`.ghost`ファイルは実行不可能な証拠であり、サポートされたソース入力ではありません。
-- **対象を絞ったチェック。** `npm run test:compiler`は、WASMをビルドせずにコンパイラの振る舞いを確認します。`npm run test:node`は、ビルド済みのWASM成果物を使い、部分的なホストの証拠を記録します。`npm run test:contract`は、統合の識別情報と証拠の契約を確認します。部分的なチェックは`npm test`の代わりにはなりません。
-- **リリース。** リリースの利用者は、ソース、バイトコード、マニフェストの正確なハッシュ、コンパイラ／コアのリビジョン、サポートされるプロファイル／ABIを保持します。このチェックアウトには、以前のビルドの証拠、ファームウェア、稼働中のモデルコネクタ、現場データ、非公開のチャットアーカイブは含まれていません。
+- **対象を絞ったチェック。** `npm run test:compiler`は、WASMをビルドせずにコンパイラの振る舞いを確認します。`npm run test:node`には`target/`内のローカルWASMとリリース版の`run`、`scan_tape`、`scenario_scan`が必要で、部分的なホストの証拠を記録します。`npm run test:contract`は、統合の識別情報と証拠の契約を確認します。部分的なチェックは`npm test`の代わりにはなりません。
+- **リリース。** リリースの利用者は、ソース、バイトコード、マニフェストの正確なハッシュ、コンパイラ／コアのリビジョン、サポートされるプロファイル／ABIを保持します。[resolveDevWasm](tools/resolve-dev-wasm.mjs)はリモートの`dev`の同じコミットから`artifacts/wasm/`内の`ghostflow_wasm.wasm`と`build-identity.json`を読みます。このコミットとビルド記録の`sourceSHA`、ローカルのテスト結果を区別してください。
 
 </details>
 

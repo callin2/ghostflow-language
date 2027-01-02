@@ -3,14 +3,17 @@
 This document explains how the standalone GhostFlow language repository proves
 its own build and test result, what that result covers, and what it does not.
 
-The exporter copies source files and overlays, not previous build results. No
-PASS result is inherited from the migration workspace. To establish its own
-result, Main runs these commands in the newly exported repository:
+The published WASM and build record in `artifacts/wasm/` do not establish a
+local test result. Both `npm test` and `npm run test:node` request a shared
+build number online via Python 3 and Git before the checks. Run only with
+allocation permission. The wrapper removes `build/build-identity.json` before
+verification; the partial Node run does not recreate it. For full verification:
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -21,10 +24,8 @@ npm test
 - the `wasm32-unknown-unknown` WASM target;
 - a macOS/Linux native linker.
 
-Setup can require network access. The verification gates themselves use
-offline, locked Cargo and no API, LLM, serial port, network service, or physical
-driver. The retained tutorial's native executable path is POSIX-specific. The
-initial export does not claim Windows support.
+Cargo tests and builds use `--locked --offline` after dependency fetch.
+The verifier requires a POSIX host. It does not test a live LLM or physical I/O.
 
 `tools/verify-language.mjs` runs the gates below in order. It stops at the first
 command that fails and keeps the failure report. (Before step 1 it also runs
@@ -34,8 +35,8 @@ catalog, `npm run docs:check`, and the PLC curriculum catalog.)
 1. Read toolchain versions and check Rust formatting.
 2. Compile the legacy fixture required by `include_bytes!` in Rust unit tests.
 3. Run workspace Rust tests with the existing lockfile.
-4. Build the legacy native runner, release framed `scan_tape` runner and release
-   WASM from the same core.
+4. Build native runners (including `run`, `scan_tape` and `scenario_scan`)
+   and release WASM from the same core.
 5. Run the explicit language/integration-contract Node suite, including framed
    native/WASM tape parity (see [SCAN-TAPE-PARITY.md](SCAN-TAPE-PARITY.md)).
 6. Execute the tutorial with freshly built runners and compare native/WASM traces.

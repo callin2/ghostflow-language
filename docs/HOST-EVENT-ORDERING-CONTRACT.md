@@ -44,6 +44,15 @@ redefine the lifecycles that other documents own:
   and the [interaction stream design](INTERACTION-STREAM-CONTRACT.md)
   distinguish completed snapshots from ordered events and command results.
 
+The [framed scan ABI](SCAN-FRAME-WASM.md#single-scan) accepts one complete input
+snapshot per scan. A successful scan commits state with requested and safe
+intent; neither is applied or confirmed output evidence (see §4.7 above).
+[Batched observation publication](OBSERVATION-EVENT-HISTORY.md#activation-and-publication)
+retains explicit producer events alongside a **completed** scan. The
+[identified `after_event` ABI](AFTER-EVENT-WASM-ABI.md#control-and-simulator-integration)
+stages temporal evidence for a bound site. Neither path implements a generic
+IRQ queue or the ingress batch delivery described here.
+
 What exists today:
 
 - `runtimes/wasm/framed-runtime.mjs` captures a complete typed frame before

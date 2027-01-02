@@ -6,14 +6,17 @@
 이 문서는 독립 GhostFlow 언어 저장소가 자체 빌드와 테스트 결과를 어떻게 입증하는지,
 그 결과가 무엇을 다루고 무엇을 다루지 않는지 설명합니다.
 
-내보내기 도구(exporter)는 이전 빌드 결과가 아니라 소스 파일과 오버레이를 복사합니다.
-마이그레이션 작업 공간의 PASS 결과는 승계되지 않습니다. 자체 결과를 확보하기 위해
-Main은 새로 내보낸 저장소에서 다음 명령을 실행합니다.
+`artifacts/wasm/`의 배포용 WASM과 제작 기록만으로 로컬 시험 결과를 알 수 없습니다.
+`npm test`와 `npm run test:node`는 검사 전에 Python 3와 Git을 통해 온라인에서 공용
+빌드 번호를 요청합니다. 발급이 허용된 경우에만 실행합니다. 실행 도구는 검사 전에
+`build/build-identity.json`을 지우며 부분 검사에서는 이 파일을 다시 만들지 않습니다.
+전체 검사 순서는 다음과 같습니다.
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -24,10 +27,8 @@ npm test
 - `wasm32-unknown-unknown` WASM 대상
 - macOS/Linux 네이티브 링커
 
-설정 단계에는 네트워크 접근이 필요할 수 있습니다. 검증 게이트 자체는 오프라인·잠금
-모드의 Cargo를 사용하며 API, LLM, 직렬 포트, 네트워크 서비스, 물리 드라이버를
-사용하지 않습니다. 유지되는 튜토리얼의 네이티브 실행 파일 경로는 POSIX 전용입니다.
-초기 내보내기는 Windows 지원을 주장하지 않습니다.
+의존성을 받은 뒤 Cargo 시험과 빌드는 `--locked --offline`으로 실행합니다.
+검증기는 POSIX 환경을 요구합니다. 실제 LLM이나 물리 입출력은 시험하지 않습니다.
 
 `tools/verify-language.mjs`는 아래 게이트를 순서대로 실행합니다. 처음 실패한
 명령에서 멈추고 실패 보고서를 보존합니다. (1단계 전에 사전 검사도 실행합니다. Node
@@ -37,8 +38,8 @@ npm test
 1. 도구 체인 버전을 읽고 Rust 형식을 검사합니다.
 2. Rust 단위 테스트의 `include_bytes!`에 필요한 레거시 픽스처를 컴파일합니다.
 3. 기존 잠금 파일로 워크스페이스 Rust 테스트를 실행합니다.
-4. 같은 코어에서 레거시 네이티브 러너, 릴리스 프레임 방식 `scan_tape` 러너, 릴리스
-   WASM을 빌드합니다.
+4. 같은 코어에서 `run`, `scan_tape`, `scenario_scan` 등 네이티브 실행 파일과
+   릴리스 WASM을 빌드합니다.
 5. 프레임 방식 네이티브/WASM 테이프 parity(동등성)를 포함한 명시적 언어/통합 계약 Node
    제품군을 실행합니다([SCAN-TAPE-PARITY.ko.md](SCAN-TAPE-PARITY.ko.md) 참조).
 6. 새로 빌드한 러너로 튜토리얼을 실행하고 네이티브/WASM 추적을 비교합니다.

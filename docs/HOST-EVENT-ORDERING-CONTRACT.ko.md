@@ -44,6 +44,14 @@ ABI를 **추가하지 않습니다**. command/alarm descriptor 구현이나 특�
   [interaction stream 설계](INTERACTION-STREAM-CONTRACT.ko.md)는 완료된 snapshot을
   순서 있는 이벤트 및 명령 결과와 구별합니다.
 
+[framed scan ABI](SCAN-FRAME-WASM.ko.md#단일-스캔)는 스캔마다 완전한 입력
+snapshot 하나를 받습니다. 성공한 스캔은 상태와 요청·안전 의도를 함께 commit합니다.
+어느 의도도 적용·확인된 출력의 증거가 아닙니다(위 §4.7 참조).
+[관찰 batch 발행](OBSERVATION-EVENT-HISTORY.ko.md)은 **완료된** 스캔과 함께 생산자가
+명시적으로 제공한 이벤트를 보존합니다. [식별된 `after_event` ABI](AFTER-EVENT-WASM-ABI.ko.md#제어와-시뮬레이터-통합)는
+바인딩된 site의 시간 증거를 준비합니다. 두 경로 모두 범용 IRQ 큐나 이 문서에서
+설명하는 ingress batch 전달을 구현하지 않습니다.
+
 현재 존재하는 구현은 다음과 같습니다.
 
 - `runtimes/wasm/framed-runtime.mjs`는 동기 dispatch 전에 완전한 typed frame을

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2027-01-02 — Compact hardware profiles in GFB30 packages
+
+Bug fix for [compact profiles](docs/reference/01-source-and-syntax.en.md)
+([#555](https://github.com/callin2/ghostflow-language/issues/555)).
+`buildPortablePackage(source, target, { filename, signers, hardwareProfiles })`
+now passes the pinned profiles to the compiler. Previously it reported a missing
+profile even when supplied. Use the same profiles when reopening the package.
+The regression in `tests/portable-package.test.mjs` checks unchanged source and
+bytecode and rejects missing or mismatched profiles. The package format is unchanged.
+
 ## GFB30 optional sensor strategies
 
 Plain GFB30 control programs can select a strategy from the installed capabilities at activation. A missing optional sensor can select the fallback; a missing or faulty sample from an installed sensor does not switch strategies. Multi-strategy programs with extended runtime features remain unsupported.

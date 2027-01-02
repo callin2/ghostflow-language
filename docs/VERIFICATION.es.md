@@ -7,15 +7,14 @@ Este documento explica cómo el repositorio independiente del lenguaje GhostFlow
 demuestra su propio resultado de compilación y pruebas, qué cubre ese resultado
 y qué no cubre.
 
-El exportador copia archivos fuente y superposiciones (overlays), no resultados
-de compilaciones anteriores. Ningún resultado PASS se hereda del espacio de
-trabajo de migración. Para establecer su propio resultado, Main ejecuta estos
-comandos en el repositorio recién exportado:
+El WASM publicado y su registro en `artifacts/wasm/` no acreditan una prueba local.
+`npm test` y `npm run test:node` solicitan en línea un número de compilación compartido mediante Python 3 y Git antes de las pruebas. Ejecútelos solo con permiso para asignarlo. El script elimina `build/build-identity.json` antes de verificar y la prueba parcial no lo vuelve a crear. Para la verificación completa:
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -26,11 +25,7 @@ npm test
 - el target WASM `wasm32-unknown-unknown`;
 - un enlazador nativo de macOS/Linux.
 
-La configuración puede requerir acceso a la red. Las compuertas de verificación
-en sí usan Cargo sin conexión y bloqueado (offline, locked) y no usan ninguna
-API, LLM, puerto serie, servicio de red ni driver físico. La ruta del ejecutable
-nativo del tutorial conservado es específica de POSIX. La exportación inicial no
-declara soporte para Windows.
+Tras descargar las dependencias, Cargo usa `--locked --offline` para pruebas y compilaciones. El verificador requiere un host POSIX. No prueba un LLM en vivo ni la E/S física.
 
 `tools/verify-language.mjs` ejecuta las compuertas siguientes en orden. Se
 detiene en el primer comando que falla y conserva el informe del fallo. (Antes
@@ -43,8 +38,7 @@ catálogo del currículo de PLC.)
 2. Compilar el fixture heredado que requiere `include_bytes!` en las pruebas
    unitarias de Rust.
 3. Ejecutar las pruebas de Rust del workspace con el lockfile existente.
-4. Compilar el runner nativo heredado, el runner `scan_tape` con tramas en modo
-   release y el WASM release a partir del mismo núcleo.
+4. Compilar los ejecutables nativos (entre ellos `run`, `scan_tape` y `scenario_scan`) y el WASM release a partir del mismo núcleo.
 5. Ejecutar la suite explícita de Node del lenguaje/contrato de integración,
    incluida la paridad de cinta nativa/WASM con tramas (consulte
    [SCAN-TAPE-PARITY.md](SCAN-TAPE-PARITY.es.md)).

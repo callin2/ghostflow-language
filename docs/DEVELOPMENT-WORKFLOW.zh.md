@@ -127,7 +127,8 @@ npm run docs:check
 
 **CI 通道路由。** 始终触发的 Verified WASM 工作流会把每个精确差异路由到某个通道，详见 [issue #357](https://github.com/callin2/ghostflow-language/issues/357)。
 
-只有以下路径有资格进入轻量级文档通道：
+轻量级文档检查仅适用于修改以下路径中已有普通文件的内容。
+新增、删除、重命名文件以及有多个合并基点的 PR 均需运行完整验证。
 
 - README、CONTRIBUTING 和 `docs/DOCUMENTATION` 的英文/韩文文档对；
 - `INDEX.md` 和 `docs/INDEX.md`；

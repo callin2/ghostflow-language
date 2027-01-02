@@ -5,12 +5,13 @@
 
 本文档说明独立的 GhostFlow 语言仓库如何证明自身的构建和测试结果、该结果涵盖什么，以及不涵盖什么。
 
-导出器复制的是源文件和覆盖层（overlay），而不是以前的构建结果。没有任何 PASS 结果是从迁移工作区继承而来的。为了建立自己的结果，Main 在新导出的仓库中运行以下命令：
+`artifacts/wasm/` 中发布的 WASM 和构建记录无法证明本地测试结果。`npm test` 和 `npm run test:node` 都会在验证前通过 Python 3 和 Git 在线申请共享构建号。仅在获准分配构建号时运行。脚本在验证前删除 `build/build-identity.json`，部分验证不会重新生成该文件。完整验证步骤如下：
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -21,14 +22,14 @@ npm test
 - `wasm32-unknown-unknown` WASM 目标；
 - macOS/Linux 原生链接器。
 
-安装准备可能需要网络访问。验证关卡本身使用离线、锁定（locked）的 Cargo，不使用任何 API、LLM、串口、网络服务或物理驱动程序。保留下来的教程的原生可执行文件路径是 POSIX 专用的。初始导出不声称支持 Windows。
+下载依赖后，Cargo 测试和构建使用 `--locked --offline`。验证器要求 POSIX 环境，不测试实际 LLM 或物理 I/O。
 
 `tools/verify-language.mjs` 按顺序运行以下关卡。它在第一条失败的命令处停止，并保留失败报告。（在第 1 步之前，它还会运行预检：Node 版本、POSIX 宿主、源哈希、需求目录、`npm run docs:check` 以及 PLC 课程目录。）
 
 1. 读取工具链版本并检查 Rust 格式。
 2. 编译 Rust 单元测试中 `include_bytes!` 所需的旧版 fixture。
 3. 使用现有的 lockfile 运行工作区的 Rust 测试。
-4. 从同一核心构建旧版原生运行器、release 版分帧 `scan_tape` 运行器和 release 版 WASM。
+4. 从同一核心构建 `run`、`scan_tape`、`scenario_scan` 等原生运行器和 release 版 WASM。
 5. 运行明确列出的语言/集成契约 Node 测试套件，其中包括分帧的原生/WASM tape 一致性（参见 [SCAN-TAPE-PARITY.md](SCAN-TAPE-PARITY.zh.md)）。
 6. 用新构建的运行器执行教程，并比较原生/WASM 追踪。
 7. 记录原生资源报告、两个原生运行器的摘要、WASM 摘要以及源哈希。

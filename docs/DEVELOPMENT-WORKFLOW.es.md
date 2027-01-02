@@ -195,7 +195,9 @@ npm run docs:check
 siempre, enruta cada diff exacto a un carril, como se describe en la
 [issue #357](https://github.com/callin2/ghostflow-language/issues/357).
 
-Solo estas rutas cumplen los requisitos para el carril ligero de documentación:
+La verificación ligera de documentación solo admite cambios de contenido en
+archivos normales existentes en las rutas siguientes. Las altas, bajas y cambios
+de nombre, así como las PR con varias bases de fusión, requieren verificación completa.
 
 - los pares en inglés/coreano de README, CONTRIBUTING y `docs/DOCUMENTATION`;
 - `INDEX.md` y `docs/INDEX.md`;

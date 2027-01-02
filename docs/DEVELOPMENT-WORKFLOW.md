@@ -172,7 +172,9 @@ npm run docs:check
 exact diff to a lane, as described in
 [issue #357](https://github.com/callin2/ghostflow-language/issues/357).
 
-Only these paths qualify for the lightweight documentation lane:
+Only edits to existing regular files at the following paths qualify for the
+lightweight documentation lane. Additions, deletions, renames, and PRs with
+multiple merge bases require full verification.
 
 - the README, CONTRIBUTING and `docs/DOCUMENTATION` English/Korean pairs;
 - `INDEX.md` and `docs/INDEX.md`;

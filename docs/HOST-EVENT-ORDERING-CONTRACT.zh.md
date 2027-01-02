@@ -40,6 +40,9 @@
   和[交互流设计](INTERACTION-STREAM-CONTRACT.zh.md)
   将已完成的快照与有序事件和命令结果区分开来。
 
+[扫描帧 ABI](SCAN-FRAME-WASM.zh.md#单次扫描) 为每次扫描接收一份完整的输入快照。扫描成功时，状态与请求意图、安全意图一并提交；这些意图都不是输出已应用或已确认的证据（见上文 §4.7）。
+[批量发布观测](OBSERVATION-EVENT-HISTORY.zh.md) 将生产者明确提供的事件与一次**已完成**的扫描一同保留。[带标识的 `after_event` ABI](AFTER-EVENT-WASM-ABI.zh.md#控制与模拟器集成) 为已绑定的站点暂存时序证据。两者均未实现通用 IRQ 队列或本文所述的入口批次交付。
+
 目前已经存在的内容：
 
 - `runtimes/wasm/framed-runtime.mjs` 会在同步分发之前捕获一个完整的类型化帧。

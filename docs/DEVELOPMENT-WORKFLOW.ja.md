@@ -170,7 +170,8 @@ npm run docs:check
 [issue #357](https://github.com/callin2/ghostflow-language/issues/357) で説明されているように、
 正確な差分ごとにレーンを振り分けます。
 
-軽量なドキュメントレーンの対象になるのは、次のパスだけです。
+軽量なドキュメント検証の対象は、次のパスにある既存の通常ファイルの内容変更に限ります。
+ファイルの追加、削除、名前変更や、マージベースが複数ある PR には完全な検証が必要です。
 
 - README、CONTRIBUTING、`docs/DOCUMENTATION` の英語/韓国語のペア
 - `INDEX.md` と `docs/INDEX.md`

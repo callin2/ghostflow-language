@@ -143,7 +143,8 @@ test('handoff rejects omitted, extra and changed source evidence', t => {
     fs.mkdirSync(path.join(root, name), { recursive: true });
     fs.writeFileSync(path.join(root, name, 'fixture.txt'), `fixture ${name}`);
   }
-  for (const name of ['runtimes/node/ledger.mjs', 'runtimes/node/calendar.mjs', 'README.md', 'AGENTS.md', '.gitignore',
+  const guides = ['md', 'ko.md', 'es.md', 'ja.md', 'zh.md'].map(suffix => `docs/VERIFICATION.${suffix}`);
+  for (const name of [...guides, 'runtimes/node/ledger.mjs', 'runtimes/node/calendar.mjs', 'README.md', 'AGENTS.md', '.gitignore',
     'Cargo.toml', 'Cargo.lock', 'package.json', 'package-lock.json', 'Makefile',
     'contracts/feature-status/catalog.json', 'contracts/feature-status/validate.mjs']) {
     fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
@@ -151,7 +152,7 @@ test('handoff rejects omitted, extra and changed source evidence', t => {
   }
   const hashes = verificationSourceHashes(root);
   assert.doesNotThrow(() => assertVerificationSources(root, hashes));
-  for (const classifiedSource of ['contracts/feature-status/catalog.json', 'contracts/feature-status/validate.mjs']) {
+  for (const classifiedSource of [...guides, 'contracts/feature-status/catalog.json', 'contracts/feature-status/validate.mjs']) {
     assert.ok(Object.hasOwn(hashes, classifiedSource), `${classifiedSource} is part of verification identity`);
     const missingSource = { ...hashes };
     delete missingSource[classifiedSource];

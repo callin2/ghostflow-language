@@ -119,7 +119,8 @@ Other modules own everything outside the language:
 
 | Module | Owns |
 | --- | --- |
-| API | LLM authoring, installation context, source storage, deployment orchestration |
+| Authoring | Drafting and revising `.ghost.md` |
+| API | LLM requests, installation context, source storage, deployment orchestration |
 | Frontend | Interaction and visualization |
 | Device firmware | Board mappings and physical I/O |
 
@@ -133,12 +134,16 @@ You need **Node.js 22+**, npm, and a Rust toolchain whose Cargo supports
 lockfile v4. The tutorial runs on macOS or Linux. Setup may download
 dependencies.
 
-Install the dependencies and run the full host verification:
+For a compiler-only check, run `npm ci --ignore-scripts` and `npm run test:compiler`.
+Full verification (`npm test`) and even `npm run test:node` allocate a shared
+build number online via Python 3 and Git. Run these only with permission to
+allocate. For full verification, fetch dependencies before the offline Cargo gates:
 
 ```sh
 npm ci --ignore-scripts
 rustup component add rustfmt
 rustup target add wasm32-unknown-unknown
+cargo fetch --locked
 npm test
 ```
 
@@ -194,13 +199,15 @@ Before you make changes, read the [coding-agent contribution guide](CONTRIBUTING
   next to their `.ghost.md` documents are non-executable evidence, not supported
   source inputs.
 - **Focused checks.** `npm run test:compiler` checks compiler behavior without
-  building WASM. `npm run test:node` uses an already-built WASM artifact and
+  building WASM. `npm run test:node` requires local WASM and the release
+  `run`, `scan_tape` and `scenario_scan` binaries under `target/` and
   records partial host evidence. `npm run test:contract` checks the integration
   identity and evidence contracts. Partial checks do not replace `npm test`.
 - **Releases.** Release consumers preserve the exact source, bytecode, and
   manifest hashes, the compiler/core revision, and the supported profile/ABI.
-  This checkout carries no prior build evidence, firmware, live model connector,
-  site data, or private chat archive.
+  [resolveDevWasm](tools/resolve-dev-wasm.mjs) reads `ghostflow_wasm.wasm` and
+  `build-identity.json` from `artifacts/wasm/` at the same remote `dev` commit.
+  Keep that revision separate from the recorded build `sourceSHA` and local test results.
 
 </details>
 

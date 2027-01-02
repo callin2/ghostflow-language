@@ -50,6 +50,16 @@ No redefine los ciclos de vida que pertenecen a otros documentos:
   distinguen las instantáneas completadas de los eventos ordenados y de los
   resultados de comandos.
 
+La [ABI de escaneo por tramas](SCAN-FRAME-WASM.es.md#escaneo-único) admite una sola
+instantánea completa de entrada por escaneo. Un escaneo exitoso confirma el estado
+junto con las intenciones solicitadas y seguras; ninguna demuestra que la salida
+se aplicó o se verificó (véase §4.7 arriba).
+La [publicación de observaciones por lotes](OBSERVATION-EVENT-HISTORY.es.md) conserva
+los eventos explícitos del productor junto con un escaneo **completado**. La
+[ABI de `after_event` identificado](AFTER-EVENT-WASM-ABI.es.md#integración-con-control-y-simulador)
+prepara evidencia temporal para un sitio vinculado. Ninguna de estas vías
+implementa una cola genérica de IRQ ni la entrega por lotes de entrada descrita aquí.
+
 Lo que existe hoy:
 
 - `runtimes/wasm/framed-runtime.mjs` captura una trama tipada completa antes del
