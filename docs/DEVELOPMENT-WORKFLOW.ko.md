@@ -167,7 +167,8 @@ npm run docs:check
 [이슈 #357](https://github.com/callin2/ghostflow-language/issues/357)에 설명된 대로
 정확한 diff를 각각 하나의 lane으로 분류합니다.
 
-다음 경로만 경량 문서 lane에 해당합니다.
+다음 경로에 이미 있는 일반 파일의 내용만 수정한 경우에 경량 문서 검사를 실행합니다.
+파일 추가·삭제·이름 변경이나 병합 기준 커밋이 여러 개인 PR은 전체 검사를 거칩니다.
 
 - README, CONTRIBUTING, `docs/DOCUMENTATION`의 영어/한국어 쌍
 - `INDEX.md`와 `docs/INDEX.md`
